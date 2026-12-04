@@ -351,16 +351,22 @@ This downloads the Kotak instrument-master CSV into `cache/broker_masters/` and 
 
 ## 10. Troubleshooting
 
-| Problem                                  | What to check                                                                                                                                                       |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ModuleNotFoundError: fcntl` when starting a strategy | Strategies need Linux. Run the app in WSL (section 3).                                                                                                |
-| `ModuleNotFoundError` (any other module) | Activate the environment (`venv` on Windows, `.venv` in WSL), run `pip install -r requirements.txt`, and launch from the project root with `python run.py`. |
-| `Activate.ps1 cannot be loaded … running scripts is disabled` | Run `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` once.                                                       |
-| `python` opens the Microsoft Store or is not found | Install Python from python.org with "Add python.exe to PATH" ticked, or turn off the `python.exe` App execution alias in Windows Settings.   |
-| Market hours or entry cutoff look wrong on Windows | Set the Windows time zone to **(UTC+05:30) Chennai, Kolkata, Mumbai, New Delhi**.                                                          |
-| Login keeps returning to the login page  | Set `DASHBOARD_COOKIE_SECURE=0` for HTTP, restart, and clear the site's cookies. Check the username and password.                                                   |
-| Port already in use                      | Another instance is running. Stop it, or use a different `PORT`.                                                                                                    |
-| SQLite permission denied                 | The user running the app needs write access to `instance/`, `trades/`, and `cache/`, or set `SHIV_INSTANCE_DIR` and `SHIV_TRADES_DIR`.                              |
-| Broker login, quotes, or orders fail     | Check the credentials, whether the session has expired (Zerodha expires daily), the redirect URL, internet access, and IP whitelisting or `*_OUTBOUND_IP` settings. |
-| Strategy never enters a trade            | Check that the market is open, the time is before the entry cutoff, the strategy has not already traded today, and the Zerodha feed is connected.                   |
-| `ZoneInfoNotFoundError`                  | Windows: `python -m pip install tzdata`. WSL/Linux: `sudo apt install tzdata`.                                                                                      |
+| Problem                                                       | What to check                                                                                                                                                       |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ModuleNotFoundError: fcntl` when starting a strategy         | Strategies need Linux. Run the app in WSL (section 3).                                                                                                              |
+| `ModuleNotFoundError` (any other module)                      | Activate the environment (`venv` on Windows, `.venv` in WSL), run `pip install -r requirements.txt`, and launch from the project root with `python run.py`.         |
+| `Activate.ps1 cannot be loaded … running scripts is disabled` | Run `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` once.                                                                                    |
+| `python` opens the Microsoft Store or is not found            | Install Python from python.org with "Add python.exe to PATH" ticked, or turn off the `python.exe` App execution alias in Windows Settings.                          |
+| Market hours or entry cutoff look wrong on Windows            | Set the Windows time zone to **(UTC+05:30) Chennai, Kolkata, Mumbai, New Delhi**.                                                                                   |
+| Login keeps returning to the login page                       | Set `DASHBOARD_COOKIE_SECURE=0` for HTTP, restart, and clear the site's cookies. Check the username and password.                                                   |
+| Port already in use                                           | Another instance is running. Stop it, or use a different `PORT`.                                                                                                    |
+| SQLite permission denied                                      | The user running the app needs write access to `instance/`, `trades/`, and `cache/`, or set `SHIV_INSTANCE_DIR` and `SHIV_TRADES_DIR`.                              |
+| Broker login, quotes, or orders fail                          | Check the credentials, whether the session has expired (Zerodha expires daily), the redirect URL, internet access, and IP whitelisting or `*_OUTBOUND_IP` settings. |
+| Strategy never enters a trade                                 | Check that the market is open, the time is before the entry cutoff, the strategy has not already traded today, and the Zerodha feed is connected.                   |
+| `ZoneInfoNotFoundError`                                       | Windows: `python -m pip install tzdata`. WSL/Linux: `sudo apt install tzdata`.                                                                                      |
+
+https://shiv.rookcapital.in/broker/callback |
+
+changed to
+
+http://127.0.0.1:5094/broker/callback
