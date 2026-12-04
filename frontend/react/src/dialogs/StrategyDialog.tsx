@@ -122,7 +122,7 @@ function SoldStrikePicker({ symbol, brokerId, initialExpiry, initialStrike, init
       </div>
       <p className="note">Select one strike. The strategy trades CE or PE at this strike based on its signal direction.</p>
       <div className="chain" ref={chainRef} role="group" aria-label="Available option strikes">
-        <div className="chain-row head"><div style={{ textAlign: "right" }}>Calls · LTP</div><div style={{ textAlign: "center" }}>Strike</div><div>Puts · LTP</div></div>
+        <div className="chain-row head"><div className="call-head" style={{ textAlign: "right" }}>Calls · LTP</div><div style={{ textAlign: "center" }}>Strike</div><div className="put-head">Puts · LTP</div></div>
         {rows.length ? rows.map(row => {
           const value = String(row.strike);
           const selected = draft?.strike === value;

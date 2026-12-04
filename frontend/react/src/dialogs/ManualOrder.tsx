@@ -74,7 +74,7 @@ function OptionChainDialog({ chain, error, loading, selections, onExpiry, onPick
       </div>
       {error ? <Alert>{error}</Alert> : (
         <div className="chain" ref={ref} role="group" aria-label="Manual order option chain">
-          <div className="chain-row head"><div style={{ textAlign: "right" }}>Calls · LTP</div><div style={{ textAlign: "center" }}>Strike</div><div>Puts · LTP</div></div>
+          <div className="chain-row head"><div className="call-head" style={{ textAlign: "right" }}>Calls · LTP</div><div style={{ textAlign: "center" }}>Strike</div><div className="put-head">Puts · LTP</div></div>
           {loading ? <div className="empty"><Spinner /><span>Loading live option chain…</span></div>
             : chain?.rows.length ? chain.rows.map(row => (
               <div key={row.strike} className={`chain-row${row.atm ? " atm" : ""}${picked.some(item => item.strike === String(row.strike)) ? " selected" : ""}`}>
