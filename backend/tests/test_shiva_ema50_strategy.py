@@ -343,7 +343,9 @@ class BasketTests(unittest.TestCase):
                     "instrument_token": 10, "instrument_type": "EQ", "lot_size": 1,
                 }]
 
-        position = logic._build_equity_position(config, Client(), 2500.0)
+        from strategies.shiva_ema50_equity.logic import build_equity_position
+
+        position = build_equity_position(config, Client(), 2500.0)
         self.assertEqual(position.legs[0].quantity, 1)
         self.assertEqual(position.legs[0].product, "CNC")
         self.assertEqual(position.stop_price, 2450.0)

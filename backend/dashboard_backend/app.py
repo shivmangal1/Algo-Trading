@@ -134,7 +134,7 @@ STRATEGY_SLOTS = {
         **INDEX_DEFAULTS["NIFTY50"],
         "label": "Equity EMA 50",
         "scope": "EQUITY",
-        "strategyFolder": "shiva_ema50",
+        "strategyFolder": "shiva_ema50_equity",
     },
 }
 TRADES_DIR = Path(TENANT_CONFIG.get("trades_dir") or os.getenv("SHIV_TRADES_DIR") or ROOT_DIR / "trades")

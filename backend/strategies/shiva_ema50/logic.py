@@ -823,37 +823,6 @@ def _build_stoploss_additions(
     return additions
 
 
-def _build_equity_position(
-    config: Config,
-    client: ZerodhaOptionChainClient,
-    price: float,
-) -> Position:
-    if not config.equity_symbol:
-        raise ValueError("SHIV_EQUITY_SYMBOL is required for EQUITY scope")
-    matches = [
-        row for row in client.get_instrument_master(config.equity_exchange, force_refresh=config.force_refresh)
-        if str(row.get("tradingsymbol") or "").upper() == config.equity_symbol
-    ]
-    if not matches:
-        raise ValueError(f"Equity instrument not found: {config.equity_exchange}:{config.equity_symbol}")
-    contract = matches[0]
-    leg = _leg_from_contract(
-        "EQUITY", contract, "BUY", config.lots, config.equity_product, price,
-    )
-    return Position(
-        trade_id=f"S50-{config.underlying}-{date.today().isoformat()}-{time.time_ns()}",
-        direction="BULLISH",
-        opened_at=datetime.now().isoformat(),
-        future_entry=price,
-        sold_premium=None,
-        stop_price=(
-            price * (1.0 - config.stop_loss_percent / 100.0)
-            if config.stop_loss_percent > 0 else None
-        ),
-        legs=[leg],
-    )
-
-
 def _trade_csv_path() -> Path:
     trades_dir = Path(os.getenv("SHIV_TRADES_DIR") or Path(__file__).resolve().parents[3] / "trades")
     return trades_dir / f"shiv_live_{date.today().isoformat()}.csv"
@@ -1161,8 +1130,14 @@ def _start_feed(config: Config, callback: Any) -> SharedMarketDataFeed | Zerodha
 
 
 def run() -> None:
+    """Run the F&O EMA strategy. The equity strategy lives in strategies/shiva_ema50_equity/logic.py."""
     configure_process_timezone()
     config = Config.from_env()
+    if config.scope == "EQUITY":
+        # Launches that still point at this folder with the equity scope run the equity strategy file.
+        from strategies.shiva_ema50_equity.logic import run as run_equity
+        run_equity()
+        return
     candles = fetch_completed_candles(
         config.spot_token,
         timeframe_minutes=config.timeframe_minutes,
@@ -1182,11 +1157,6 @@ def run() -> None:
         cooldown_seconds=0,
     )
     traded_today, position = _load_today_state(config)
-    equity_close_exit_due = bool(
-        position is not None
-        and config.scope == "EQUITY"
-        and ema.previous_close < ema.previous_ema
-    )
     trading_day = date.today()
     signals: queue.Queue[str] = queue.Queue()
     state_lock = threading.Lock()
@@ -1203,12 +1173,7 @@ def run() -> None:
         )
         with state_lock:
             may_enter = not traded_today and position is None
-            may_exit_equity = (
-                position is not None
-                and config.scope == "EQUITY"
-                and signal == "CROSS_BELOW"
-            )
-        if signal and (may_enter or may_exit_equity):
+        if signal and may_enter:
             signals.put(signal)
 
     feed = _start_feed(config, on_tick)
@@ -1228,36 +1193,12 @@ def run() -> None:
                 # continue to be managed. Reset only the daily entry guard.
                 trading_day = now.date()
                 traded_today = False
-                equity_close_exit_due = bool(
-                    position is not None
-                    and config.scope == "EQUITY"
-                    and ema.current_price is not None
-                    and ema.current_ema is not None
-                    and ema.current_price < ema.current_ema
-                )
             spot = feed.get_ltp(config.spot_token, max_age_seconds=5)
             if spot is None:
                 time.sleep(config.poll_seconds)
                 continue
 
-            if position is not None and equity_close_exit_due:
-                _exit_position(position, manager, client, config, "PRIOR_CANDLE_CLOSE_BELOW_EMA")
-                position = None
-                equity_close_exit_due = False
-                traded_today = True
-
-            if (
-                position is not None
-                and config.scope == "EQUITY"
-                and position.stop_price is not None
-                and spot <= position.stop_price
-            ):
-                _exit_position(position, manager, client, config, "EQUITY_PERCENT_STOP")
-                position = None
-                equity_close_exit_due = False
-                traded_today = True
-
-            if position is not None and config.scope == "FNO" and position.kind == "DIRECTIONAL":
+            if position is not None and position.kind == "DIRECTIONAL":
                 future_leg = next(
                     (leg for leg in position.legs if leg.role == "FUTURE"), None,
                 )
@@ -1285,37 +1226,25 @@ def run() -> None:
                 signal = signals.get_nowait()
             except queue.Empty:
                 signal = None
-            if signal == "CROSS_BELOW" and position is not None and config.scope == "EQUITY":
-                _exit_position(position, manager, client, config, "PRICE_CROSS_BELOW_EMA")
-                position = None
-                equity_close_exit_due = False
-                traded_today = True
-                signal = None
             if (
                 signal is not None
                 and now.time() < config.entry_cutoff
                 and not traded_today
                 and position is None
             ):
-                if config.scope == "EQUITY" and signal != "CROSS_ABOVE":
-                    signal = None
-                if signal is not None:
-                    direction = "BULLISH" if signal == "CROSS_ABOVE" else "BEARISH"
-                    try:
-                        if config.scope == "FNO":
-                            candidate = _build_fno_position(direction, spot, config, client, feed)
-                        else:
-                            candidate = _build_equity_position(config, client, spot)
-                        _enter_position(candidate, manager, client, config)
-                        position = candidate
-                        traded_today = True
-                        _log(
-                            f"{signal} accepted spot={spot:.2f} live_ema={ema.snapshot()['current_ema']:.2f} "
-                            f"stop={position.stop_price}"
-                        )
-                    except Exception as exc:
-                        traded_today = True
-                        _log(f"ORDER NOT PLACED signal={signal} error={exc}")
+                direction = "BULLISH" if signal == "CROSS_ABOVE" else "BEARISH"
+                try:
+                    candidate = _build_fno_position(direction, spot, config, client, feed)
+                    _enter_position(candidate, manager, client, config)
+                    position = candidate
+                    traded_today = True
+                    _log(
+                        f"{signal} accepted spot={spot:.2f} live_ema={ema.snapshot()['current_ema']:.2f} "
+                        f"stop={position.stop_price}"
+                    )
+                except Exception as exc:
+                    traded_today = True
+                    _log(f"ORDER NOT PLACED signal={signal} error={exc}")
 
             if time.monotonic() - last_snapshot >= 1.0:
                 _save_state(config, ema, traded_today=traded_today, position=position)
