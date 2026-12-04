@@ -35,24 +35,24 @@ The frontend is plain HTML/JavaScript served by Flask, so no Node.js build is ne
 
 ### Code layout
 
-| Path | Purpose |
-| --- | --- |
-| `dashboard_backend/` | Flask app, broker profiles, strategy process management, P&L, manual trading, account isolation. |
-| `templates/`, `static/` | Dashboard HTML and JavaScript. |
-| `strategies/shiva_ema50/logic.py` | EMA-50 crossover strategy (default). |
-| `strategy_runner.py` | Loads and runs the selected strategy folder. |
-| `livedatafeed.py` | Zerodha binary WebSocket parser and the shared feed client used by strategy subprocesses. |
-| `historicaldata.py` | Fetches Kite historical candles in chunks. Builds 2m and 45m candles aligned to 09:15. |
-| `option_chain.py`, `unified_option_chain.py` | Instruments, quotes, and expiries. Fills missing IV and Greeks with Black-Scholes. |
-| `order.py` | Zerodha `OrderManger`: validation, duplicate protection, paper/live switch. |
-| `orderengine/kotak_order.py` | Kotak Neo order engine. |
-| `broker/` | Kotak authentication and instrument masters. |
-| `indicator/` | EMA and daily traditional pivots. |
-| `backtest.py` | Historical simulator for the EMA crossover. |
-| `networking.py` | Optionally pins outbound broker traffic to a specific source IP. |
-| `gen.py` | Standalone Zerodha login helper that generates an access token. |
-| `download_broker_masters.py` | Refreshes the Kotak instrument-master CSV. |
-| `test_*.py` | Unit tests (`unittest`). |
+| Path                                         | Purpose                                                                                          |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `dashboard_backend/`                         | Flask app, broker profiles, strategy process management, P&L, manual trading, account isolation. |
+| `templates/`, `static/`                      | Dashboard HTML and JavaScript.                                                                   |
+| `strategies/shiva_ema50/logic.py`            | EMA-50 crossover strategy (default).                                                             |
+| `strategy_runner.py`                         | Loads and runs the selected strategy folder.                                                     |
+| `livedatafeed.py`                            | Zerodha binary WebSocket parser and the shared feed client used by strategy subprocesses.        |
+| `historicaldata.py`                          | Fetches Kite historical candles in chunks. Builds 2m and 45m candles aligned to 09:15.           |
+| `option_chain.py`, `unified_option_chain.py` | Instruments, quotes, and expiries. Fills missing IV and Greeks with Black-Scholes.               |
+| `order.py`                                   | Zerodha `OrderManger`: validation, duplicate protection, paper/live switch.                      |
+| `orderengine/kotak_order.py`                 | Kotak Neo order engine.                                                                          |
+| `broker/`                                    | Kotak authentication and instrument masters.                                                     |
+| `indicator/`                                 | EMA and daily traditional pivots.                                                                |
+| `backtest.py`                                | Historical simulator for the EMA crossover.                                                      |
+| `networking.py`                              | Optionally pins outbound broker traffic to a specific source IP.                                 |
+| `gen.py`                                     | Standalone Zerodha login helper that generates an access token.                                  |
+| `download_broker_masters.py`                 | Refreshes the Kotak instrument-master CSV.                                                       |
+| `test_*.py`                                  | Unit tests (`unittest`).                                                                         |
 
 ---
 
@@ -146,28 +146,30 @@ DASHBOARD_ADMIN2_PASSWORD=replace-with-another-password
 SHIV_EXCHANGE_TIMEZONE=Asia/Kolkata
 ```
 
-| Setting | Meaning |
-| --- | --- |
-| `PORT` | Dashboard port, also used by strategy subprocesses to reach the shared market feed. Default `5094`. |
-| `DASHBOARD_COOKIE_SECURE` | **Defaults to `1` (HTTPS-only cookies).** Set it to `0` for local HTTP, or login will keep returning you to the login page. Use `1` behind HTTPS. |
-| `DASHBOARD_ADMIN_USER` | Primary username. Default `admin`. It must not be `admin2`. |
-| `DASHBOARD_ADMIN_PASSWORD` | Primary account password. **Defaults to `1234` if unset.** |
-| `DASHBOARD_ADMIN2_PASSWORD` | Password for the separate `admin2` account. **Defaults to `1234` if unset.** |
-| `SHIV_EXCHANGE_TIMEZONE` | Exchange timezone. Default `Asia/Kolkata`. |
+| Setting                     | Meaning                                                                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                      | Dashboard port, also used by strategy subprocesses to reach the shared market feed. Default `5094`.                                               |
+| `DASHBOARD_COOKIE_SECURE`   | **Defaults to `1` (HTTPS-only cookies).** Set it to `0` for local HTTP, or login will keep returning you to the login page. Use `1` behind HTTPS. |
+| `DASHBOARD_ADMIN_USER`      | Primary username. Default `admin`. It must not be `admin2`.                                                                                       |
+| `DASHBOARD_ADMIN_PASSWORD`  | Primary account password. **Defaults to `1234` if unset.**                                                                                        |
+| `DASHBOARD_ADMIN2_PASSWORD` | Password for the separate `admin2` account. **Defaults to `1234` if unset.**                                                                      |
+| `SHIV_EXCHANGE_TIMEZONE`    | Exchange timezone. Default `Asia/Kolkata`.                                                                                                        |
 
 Optional settings:
 
-| Setting | Meaning |
-| --- | --- |
-| `SHIV_INSTANCE_DIR`, `SHIV_TRADES_DIR` | Absolute paths that move the database, keys, and state, and the trade CSVs, out of the project folder. |
-| `SHIV_DISABLE_BACKGROUND_TASKS=1` | Inspection mode: skips automatic strategy resume, the instrument refresh, and the manual-protection workers. |
-| `BROKER_OUTBOUND_IP` / `SHIV_OUTBOUND_IP` / `KOTAK_REQUIRED_OUTBOUND_IP` | Source IP for broker traffic, for brokers that whitelist IPs. |
-| `BROKER_MASTER_REFRESH_TIME` | Time of day for the daily Kotak instrument-master refresh. |
-| `KOTAK_MARKET_PROTECTION_PERCENT` | Market-protection percentage applied to Kotak market orders. |
+| Setting                                                                  | Meaning                                                                                                      |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `SHIV_INSTANCE_DIR`, `SHIV_TRADES_DIR`                                   | Absolute paths that move the database, keys, and state, and the trade CSVs, out of the project folder.       |
+| `SHIV_DISABLE_BACKGROUND_TASKS=1`                                        | Inspection mode: skips automatic strategy resume, the instrument refresh, and the manual-protection workers. |
+| `BROKER_OUTBOUND_IP` / `SHIV_OUTBOUND_IP` / `KOTAK_REQUIRED_OUTBOUND_IP` | Source IP for broker traffic, for brokers that whitelist IPs.                                                |
+| `BROKER_MASTER_REFRESH_TIME`                                             | Time of day for the daily Kotak instrument-master refresh.                                                   |
+| `KOTAK_MARKET_PROTECTION_PERCENT`                                        | Market-protection percentage applied to Kotak market orders.                                                 |
 
 Strategy parameters (`SHIV_UNDERLYING`, `SHIV_TIMEFRAMES`, `SHIV_ORDER_QTY`, `SHIV_STOP_LOSS_PERCENT`, `SHIV_ENTRY_CUTOFF_TIME`, and others) are set by the dashboard when it launches a strategy. Configure them in the UI, not in `.env`.
 
-Variables already exported in your shell override `.env`. Restart the app after changing configuration.
+Variables already set in your shell override `.env`. Restart the app after changing configuration.
+
+To create `.env` from PowerShell, run `notepad .env` in the project folder, paste the block above, and save. Check that Notepad didn't save it as `.env.txt`.
 
 ---
 
@@ -183,20 +185,43 @@ Variables already exported in your shell override `.env`. Restart the app after 
 
 The dashboard launches strategy subprocesses itself, so you do not need to run `strategy_runner.py` separately. When the app restarts, it automatically resumes strategies that were running. For a session without that, run:
 
+```powershell
+# PowerShell
+$env:SHIV_DISABLE_BACKGROUND_TASKS = "1"; python -m dashboard_backend.app
+```
+
 ```bash
+# WSL / Linux
 SHIV_DISABLE_BACKGROUND_TASKS=1 python -m dashboard_backend.app
 ```
 
+In PowerShell, `$env:` values last until you close that terminal. Run `Remove-Item Env:SHIV_DISABLE_BACKGROUND_TASKS` to clear it.
+
 ### Health check
 
-```bash
-curl http://127.0.0.1:5094/api/health
-# {"ok": true, "time": "..."}
+Open http://127.0.0.1:5094/api/health in a browser, or:
+
+```powershell
+# PowerShell
+Invoke-RestMethod http://127.0.0.1:5094/api/health
 ```
+
+```bash
+# WSL / Linux
+curl http://127.0.0.1:5094/api/health
+```
+
+The response contains `ok: true` and the server time.
 
 ### Using a different port
 
+```powershell
+# PowerShell
+$env:PORT = "5095"; python -m dashboard_backend.app
+```
+
 ```bash
+# WSL / Linux
 PORT=5095 python -m dashboard_backend.app
 ```
 
@@ -206,7 +231,7 @@ Then open `http://127.0.0.1:5095/login`. Remember to update the Zerodha redirect
 
 ## 6. Tests and backtesting
 
-Run the unit tests from the project root with the virtual environment active:
+Run the unit tests from the project root with the virtual environment active. The commands are the same in PowerShell and WSL. On native Windows, tests that load the strategy module fail with the `fcntl` error, so run the full suite in WSL.
 
 ```bash
 python -m unittest discover -p "test_*.py"
@@ -229,19 +254,21 @@ Treat backtest results as a directional sanity check, not as expected returns.
 
 ## 7. Running on a Linux server with Gunicorn
 
+Gunicorn does not run on Windows. For a long-running Windows setup, use the commands in section 3, or run this inside WSL.
+
 ```bash
 source .venv/bin/activate
 PORT=5094 gunicorn --workers 1 --threads 8 --bind 127.0.0.1:5094 --timeout 180 \
   --access-logfile - --error-logfile - dashboard_backend.app:app
 ```
 
-| Argument | Why |
-| --- | --- |
-| `PORT=5094` | Keeps strategy subprocesses pointed at the same port Gunicorn listens on. |
-| `--workers 1` | **Required.** Strategy processes, the market feed, and background workers live in memory. More than one worker would duplicate them and could place duplicate orders. |
-| `--threads 8` | Handles concurrent requests within the single worker. |
-| `--bind 127.0.0.1:5094` | Listens locally only. Put a reverse proxy such as Nginx with TLS in front. If you change the port, change `PORT` too. |
-| `--timeout 180` | Leaves time for slow broker calls. |
+| Argument                | Why                                                                                                                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT=5094`             | Keeps strategy subprocesses pointed at the same port Gunicorn listens on.                                                                                             |
+| `--workers 1`           | **Required.** Strategy processes, the market feed, and background workers live in memory. More than one worker would duplicate them and could place duplicate orders. |
+| `--threads 8`           | Handles concurrent requests within the single worker.                                                                                                                 |
+| `--bind 127.0.0.1:5094` | Listens locally only. Put a reverse proxy such as Nginx with TLS in front. If you change the port, change `PORT` too.                                                 |
+| `--timeout 180`         | Leaves time for slow broker calls.                                                                                                                                    |
 
 Behind HTTPS, set `DASHBOARD_COOKIE_SECURE=1` and use strong passwords. To keep the app running after you log out and across reboots, run it under systemd or a similar supervisor. This repository does not include service or Nginx files.
 
@@ -251,15 +278,15 @@ Behind HTTPS, set `DASHBOARD_COOKIE_SECURE=1` and use strong passwords. To keep 
 
 The app creates its SQLite tables, encryption key, and session secret automatically on first start. No database server or migration step is needed.
 
-| Location | Contents |
-| --- | --- |
-| `instance/deepak.db` | Primary account database: broker profiles and strategy runs. |
-| `instance/credentials.key` | Key that encrypts the stored broker credentials. |
-| `instance/flask.secret` | Session-signing secret. |
-| `instance/levels_*.json`, state files | Strategy levels and saved positions. |
-| `instance/accounts/admin2/` | Separate database, keys, and state for `admin2`. |
-| `trades/` (and `trades/accounts/admin2/`) | Dated trade CSVs. Old files are cleaned up automatically. |
-| `cache/` | Instrument masters and other cached market data. |
+| Location                                  | Contents                                                     |
+| ----------------------------------------- | ------------------------------------------------------------ |
+| `instance/deepak.db`                      | Primary account database: broker profiles and strategy runs. |
+| `instance/credentials.key`                | Key that encrypts the stored broker credentials.             |
+| `instance/flask.secret`                   | Session-signing secret.                                      |
+| `instance/levels_*.json`, state files     | Strategy levels and saved positions.                         |
+| `instance/accounts/admin2/`               | Separate database, keys, and state for `admin2`.             |
+| `trades/` (and `trades/accounts/admin2/`) | Dated trade CSVs. Old files are cleaned up automatically.    |
+| `cache/`                                  | Instrument masters and other cached market data.             |
 
 `instance/`, `trades/`, `cache/`, and `.env` are git-ignored. **Back up or move `deepak.db` together with `credentials.key`**, because the stored broker credentials cannot be decrypted without that key. The user running the app needs write access to `instance/`, `trades/`, and `cache/`.
 
@@ -277,13 +304,16 @@ This downloads the Kotak instrument-master CSV into `cache/broker_masters/` and 
 
 ## 10. Troubleshooting
 
-| Problem | What to check |
-| --- | --- |
-| `ModuleNotFoundError: fcntl` | You are running native Windows Python. Use WSL or Linux. |
-| `ModuleNotFoundError` (any other module) | Activate `.venv`, run `pip install -r requirements.txt`, and launch from the project root with `python -m dashboard_backend.app`. |
-| Login keeps returning to the login page | Set `DASHBOARD_COOKIE_SECURE=0` for HTTP, restart, and clear the site's cookies. Check the username and password. |
-| Port already in use | Another instance is running. Stop it, or use a different `PORT`. |
-| SQLite permission denied | The user running the app needs write access to `instance/`, `trades/`, and `cache/`, or set `SHIV_INSTANCE_DIR` and `SHIV_TRADES_DIR`. |
-| Broker login, quotes, or orders fail | Check the credentials, whether the session has expired (Zerodha expires daily), the redirect URL, internet access, and IP whitelisting or `*_OUTBOUND_IP` settings. |
-| Strategy never enters a trade | Check that the market is open, the time is before the entry cutoff, the strategy has not already traded today, and the Zerodha feed is connected. |
-| `ZoneInfoNotFoundError` | Run `sudo apt install tzdata`. |
+| Problem                                  | What to check                                                                                                                                                       |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ModuleNotFoundError: fcntl` when starting a strategy | Strategies need Linux. Run the app in WSL (section 3B).                                                                                                |
+| `ModuleNotFoundError` (any other module) | Activate the environment (`venv` on Windows, `.venv` in WSL), run `pip install -r requirements.txt`, and launch from the project root with `python -m dashboard_backend.app`, not `python app.py`. |
+| `Activate.ps1 cannot be loaded … running scripts is disabled` | Run `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` once.                                                       |
+| `python` opens the Microsoft Store or is not found | Install Python from python.org with "Add python.exe to PATH" ticked, or turn off the `python.exe` App execution alias in Windows Settings.   |
+| Market hours or entry cutoff look wrong on Windows | Set the Windows time zone to **(UTC+05:30) Chennai, Kolkata, Mumbai, New Delhi**.                                                          |
+| Login keeps returning to the login page  | Set `DASHBOARD_COOKIE_SECURE=0` for HTTP, restart, and clear the site's cookies. Check the username and password.                                                   |
+| Port already in use                      | Another instance is running. Stop it, or use a different `PORT`.                                                                                                    |
+| SQLite permission denied                 | The user running the app needs write access to `instance/`, `trades/`, and `cache/`, or set `SHIV_INSTANCE_DIR` and `SHIV_TRADES_DIR`.                              |
+| Broker login, quotes, or orders fail     | Check the credentials, whether the session has expired (Zerodha expires daily), the redirect URL, internet access, and IP whitelisting or `*_OUTBOUND_IP` settings. |
+| Strategy never enters a trade            | Check that the market is open, the time is before the entry cutoff, the strategy has not already traded today, and the Zerodha feed is connected.                   |
+| `ZoneInfoNotFoundError`                  | Windows: `python -m pip install tzdata`. WSL/Linux: `sudo apt install tzdata`.                                                                                      |
