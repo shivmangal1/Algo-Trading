@@ -6,7 +6,7 @@ import { api, postJson } from "../lib/api";
 import { marketNumber } from "../lib/format";
 import {
   DEFAULT_SORT, crore, indianInteger, nextSort, scanProgress, signedPercent, visibleMatches,
-  type ScanMatch, type ScanSortKey, type ScannerStatus,
+  type ScanMatch, type ScanSortKey, type ScannerStatus, type Zone,
 } from "../lib/scanner";
 import { useStore } from "../state/store";
 
@@ -22,8 +22,27 @@ function columns(rsPeriod: number): Column[] {
     { key: "change_pct", label: "% Chg", numeric: true },
     { key: "volume", label: "Volume", numeric: true },
     { key: "turnover50", label: "Avg turnover (Cr)", numeric: true, title: "50-day average of volume × close, in ₹ crore" },
+    { key: "rs21", label: "RS-21", numeric: true, title: "Relative strength vs Nifty 50 over 21 sessions" },
+    { key: "rs51", label: "RS-51", numeric: true, title: "Relative strength vs Nifty 50 over 51 sessions" },
     { key: "rs", label: `RS-${rsPeriod}`, numeric: true, title: `Relative strength vs Nifty 50 over ${rsPeriod} sessions` },
+    { key: "zone", label: "Zone", title: ZONE_HELP },
   ];
+}
+
+const ZONE_HELP = [
+  "Super Bullish: above EMA 50, and RS-21, RS-51 and RS-123 all positive",
+  "Bullish: above EMA 50 and RS-21 positive",
+  "Mild Bullish: above EMA 50 but RS-51 negative",
+].join("\n");
+
+const ZONE_CLASS: Record<Zone, string> = { "Super Bullish": "super", Bullish: "bull", "Mild Bullish": "mild" };
+
+function ZoneBadge({ zone }: { zone?: Zone | null }) {
+  return zone ? <span className={`sc-zone ${ZONE_CLASS[zone]}`}>{zone}</span> : <span className="muted">—</span>;
+}
+
+function RsCell({ value }: { value?: number | null }) {
+  return <td className={`numeric ${tone(value)}`}>{value == null ? "—" : signedPercent(value * 100)}</td>;
 }
 
 function tone(value: number | null | undefined) {
@@ -184,7 +203,10 @@ export function ScannerPage() {
                     <td className={`numeric ${tone(row.change_pct)}`}>{signedPercent(row.change_pct)}</td>
                     <td className="numeric">{indianInteger(row.volume)}</td>
                     <td className="numeric">{crore(row.turnover50)}</td>
-                    <td className={`numeric ${tone(row.rs)}`}>{row.rs == null ? "—" : signedPercent(row.rs * 100)}</td>
+                    <RsCell value={row.rs21} />
+                    <RsCell value={row.rs51} />
+                    <RsCell value={row.rs} />
+                    <td><ZoneBadge zone={row.zone} /></td>
                   </tr>
                 )) : (
                   <tr><td colSpan={headers.length + 1} className="muted" style={{ textAlign: "center", padding: 28 }}>
@@ -198,8 +220,12 @@ export function ScannerPage() {
 
         {result?.conditions?.length ? (
           <details className="sc-conditions">
-            <summary>Scan conditions ({result.conditions.length}) · futures stocks only</summary>
+            <summary>Scan conditions ({result.conditions.length}) · futures stocks only · zones</summary>
             <ol>{result.conditions.map(condition => <li key={condition}>{condition}</li>)}</ol>
+            <ul className="sc-zone-help">{ZONE_HELP.split("\n").map(line => {
+              const [name, rule] = line.split(": ");
+              return <li key={name}><ZoneBadge zone={name as Zone} /> {rule}</li>;
+            })}</ul>
           </details>
         ) : null}
       </section>

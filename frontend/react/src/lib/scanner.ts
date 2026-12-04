@@ -6,6 +6,7 @@ export interface ScanMatch {
   change_pct: number;
   volume: number;
   sma50: number;
+  ema50?: number | null;
   sma200: number;
   turnover50: number;
   turnover100: number;
@@ -14,6 +15,9 @@ export interface ScanMatch {
   atr100: number;
   range_position: number;
   rs: number | null;
+  rs51?: number | null;
+  rs21?: number | null;
+  zone?: Zone | null;
 }
 
 export interface ScanResult {
@@ -34,7 +38,16 @@ export interface ScannerStatus {
   result: ScanResult | null;
 }
 
-export type ScanSortKey = "symbol" | "name" | "close" | "change_pct" | "volume" | "turnover50" | "rs";
+export type Zone = "Super Bullish" | "Bullish" | "Mild Bullish";
+export type ScanSortKey = "symbol" | "name" | "close" | "change_pct" | "volume" | "turnover50" | "rs" | "rs51" | "rs21" | "zone";
+
+/** Strongest zone first when sorting largest-first. */
+export const ZONE_RANK: Record<Zone, number> = { "Super Bullish": 3, Bullish: 2, "Mild Bullish": 1 };
+
+function sortValue(row: ScanMatch, key: ScanSortKey): string | number | null | undefined {
+  if (key === "zone") return row.zone ? ZONE_RANK[row.zone] : null;
+  return row[key];
+}
 export interface ScanSort { key: ScanSortKey; direction: "asc" | "desc" }
 
 /** The default order matches Chartink's result list: biggest % change first. */
@@ -48,8 +61,8 @@ export function visibleMatches(matches: ScanMatch[], query: string, sort: ScanSo
     : [...matches];
   const sign = sort.direction === "asc" ? 1 : -1;
   return rows.sort((a, b) => {
-    const left = a[sort.key];
-    const right = b[sort.key];
+    const left = sortValue(a, sort.key);
+    const right = sortValue(b, sort.key);
     if (left == null || right == null) return left == null ? (right == null ? 0 : 1) : -1;
     if (typeof left === "string" || typeof right === "string") return sign * String(left).localeCompare(String(right));
     return sign * (left - right);

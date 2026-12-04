@@ -23,6 +23,14 @@ describe("visibleMatches", () => {
     expect(visibleMatches(rows, "", { key: "rs", direction: "asc" }).map(r => r.symbol)).toEqual(["SBIN", "TCS", "RBLBANK"]);
   });
 
+  it("sorts zones strongest first, unlabelled last", () => {
+    const zoned = [
+      { ...rows[0], zone: "Mild Bullish" as const }, { ...rows[1], zone: null }, { ...rows[2], zone: "Super Bullish" as const },
+      { ...row("ITC", "ITC", 1, 0), zone: "Bullish" as const },
+    ];
+    expect(visibleMatches(zoned, "", { key: "zone", direction: "desc" }).map(r => r.symbol)).toEqual(["TCS", "ITC", "SBIN", "RBLBANK"]);
+  });
+
   it("sorts text A to Z and does not change the input", () => {
     const copy = [...rows];
     expect(visibleMatches(rows, "", { key: "symbol", direction: "asc" }).map(r => r.symbol)).toEqual(["RBLBANK", "SBIN", "TCS"]);

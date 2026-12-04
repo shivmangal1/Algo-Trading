@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timedelta
 
-from indicator.fno_screener import Candle, atr, scan, sma, true_ranges
+from indicator.fno_screener import Candle, atr, ema, scan, sma, true_ranges, zone
 
 
 def candles_from(closes, *, spread=2.0, volume=1_000_000, last=None):
@@ -57,6 +57,21 @@ class ScreenerTests(unittest.TestCase):
         failed = scan(rows)["failed"]
         self.assertIn("close > SMA 200", failed)
         self.assertIn("close > SMA 50", failed)
+
+    def test_ema_is_seeded_with_the_sma(self):
+        # Length 3: seed (1+2+3)/3 = 2, alpha 0.5: then 4 -> 3, then 6 -> 4.5.
+        self.assertEqual(ema([1, 2, 3, 4, 6], 3), 4.5)
+        self.assertIsNone(ema([1, 2], 3))
+
+    def test_zone_labels(self):
+        self.assertEqual(zone(110, 100, 0.02, 0.05, 0.10), "Super Bullish")
+        self.assertEqual(zone(110, 100, 0.02, -0.01, 0.10), "Mild Bullish")
+        self.assertEqual(zone(110, 100, -0.02, -0.01, 0.10), "Mild Bullish")   # RS-51 negative wins over RS-21
+        self.assertEqual(zone(110, 100, 0.02, 0.05, -0.10), "Bullish")        # RS-123 negative: not Super
+        self.assertEqual(zone(110, 100, 0.02, 0.05, None), "Bullish")
+        self.assertIsNone(zone(110, 100, -0.02, 0.05, 0.10))                 # no rule covers this
+        self.assertIsNone(zone(90, 100, 0.02, 0.05, 0.10))                   # below EMA 50
+        self.assertIsNone(zone(100, None, 0.02, 0.05, 0.10))
 
     def test_short_history_is_rejected(self):
         self.assertFalse(scan(candles_from([100] * 50))["passed"])

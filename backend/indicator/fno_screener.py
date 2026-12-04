@@ -59,6 +59,41 @@ def sma(values: Sequence[float], length: int) -> float | None:
     return sum(values[-length:]) / length if len(values) >= length else None
 
 
+def ema(values: Sequence[float], length: int) -> float | None:
+    """EMA as TradingView's ta.ema: seeded with the SMA of the first `length` values, alpha = 2 / (length + 1)."""
+    if len(values) < length:
+        return None
+    alpha = 2.0 / (length + 1)
+    value = sum(values[:length]) / length
+    for price in values[length:]:
+        value = price * alpha + value * (1 - alpha)
+    return value
+
+
+ZONE_SUPER_BULLISH = "Super Bullish"
+ZONE_BULLISH = "Bullish"
+ZONE_MILD_BULLISH = "Mild Bullish"
+
+
+def zone(close: float, ema50: float | None, rs21: float | None, rs51: float | None, rs123: float | None) -> str | None:
+    """Label a stock by its close against EMA 50 and its RS-21, RS-51 and RS-123 vs Nifty 50.
+
+    Above EMA 50 and all three RS positive -> Super Bullish
+    Above EMA 50 but RS-51 negative         -> Mild Bullish
+    Above EMA 50 and RS-21 positive         -> Bullish
+    Anything else (below EMA 50, or RS-21 negative with RS-51 positive) gets no zone.
+    """
+    if ema50 is None or close <= ema50:
+        return None
+    if all(value is not None and value > 0 for value in (rs21, rs51, rs123)):
+        return ZONE_SUPER_BULLISH
+    if rs51 is not None and rs51 < 0:
+        return ZONE_MILD_BULLISH
+    if rs21 is not None and rs21 > 0:
+        return ZONE_BULLISH
+    return None
+
+
 def true_ranges(candles: Sequence[Candle]) -> list[float]:
     ranges = []
     for index, candle in enumerate(candles):
@@ -99,6 +134,7 @@ def scan(candles: Sequence[Candle]) -> dict[str, Any]:
         "change_pct": (last.close / previous.close - 1) * 100,
         "volume": last.volume,
         "sma50": sma(closes, 50),
+        "ema50": ema(closes, 50),
         "sma200": sma(closes, 200),
         "turnover50": sma(turnover, 50),
         "turnover100": sma(turnover, 100),
@@ -160,6 +196,19 @@ CONDITIONS = [
 ]
 
 
+RS_PERIODS = (21, 51, RS_PERIOD)
+
+
+def latest_rs(candles: Sequence[Candle], benchmark: Sequence[tuple[datetime, float]]) -> dict[int, float | None]:
+    """Latest RS vs the benchmark for each period in RS_PERIODS (21, 51 and 123 sessions)."""
+    closes = [(c.day, c.close) for c in candles]
+    out: dict[int, float | None] = {}
+    for period in RS_PERIODS:
+        rows = relative_strength(closes, benchmark, period=period)
+        out[period] = rows[-1].rs if rows else None
+    return out
+
+
 def run_scan(
     kite: Any,
     progress: Callable[[int, int], None] | None = None,
@@ -185,8 +234,12 @@ def run_scan(
                 progress(index, len(universe))
         result = scan(candles)
         if result["passed"]:
-            rows = relative_strength([(c.day, c.close) for c in candles], nifty_closes, period=RS_PERIOD)
-            matches.append({"symbol": symbol, "name": company, **result, "rs": rows[-1].rs if rows else None})
+            rs = latest_rs(candles, nifty_closes)
+            matches.append({
+                "symbol": symbol, "name": company, **result,
+                "rs": rs[RS_PERIOD], "rs51": rs[51], "rs21": rs[21],
+                "zone": zone(result["close"], result["ema50"], rs[21], rs[51], rs[RS_PERIOD]),
+            })
         else:
             failures.append({"symbol": symbol, "failed": result["failed"]})
     matches.sort(key=lambda item: item["change_pct"], reverse=True)
@@ -222,14 +275,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"\n{len(matches)} of {outcome['universe']} F&O stocks pass every condition on {outcome['session']} "
           f"(sorted by RS-{RS_PERIOD} vs Nifty 50)\n")
     header = (f"{'#':>3}  {'Symbol':<14}{'Close':>11}{'Chg %':>8}{'SMA 50':>11}{'SMA 200':>11}"
-              f"{'Turnover50 Cr':>15}{'TR/ATR20':>10}{'Range pos':>11}{'RS-123':>10}")
+              f"{'Turnover50 Cr':>15}{'TR/ATR20':>10}{'Range pos':>11}{'RS-123':>10}{'RS-51':>10}{'RS-21':>10}  Zone")
     print(header)
     print("-" * len(header))
+
+    def pct(value: float | None) -> str:
+        return "—" if value is None else f"{value * 100:+.2f}%"
+
     for rank, item in enumerate(matches, 1):
-        rs = "—" if item["rs"] is None else f"{item['rs'] * 100:+.2f}%"
         print(f"{rank:>3}  {item['symbol']:<14}{item['close']:>11,.2f}{item['change_pct']:>+8.2f}{item['sma50']:>11,.2f}"
               f"{item['sma200']:>11,.2f}{item['turnover50'] / 1e7:>15,.1f}{item['atr1'] / item['atr20']:>10.2f}"
-              f"{item['range_position'] * 100:>10.0f}%{rs:>10}")
+              f"{item['range_position'] * 100:>10.0f}%{pct(item['rs']):>10}{pct(item['rs51']):>10}{pct(item['rs21']):>10}"
+              f"  {item['zone'] or '—'}")
     if args.show_all:
         print("\nFailed:")
         for symbol, failed in failures:
