@@ -350,6 +350,64 @@ table.data tfoot td { font-weight: 650; background: var(--surface-2); border-bot
 .chain-row.selected { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .ltp { font-variant-numeric: tabular-nums; color: var(--ink-2); min-width: 70px; text-align: right; }
 .put .ltp { text-align: left; }
+/* Option chain page */
+.oc-control { display: flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 12px; font-weight: 600; }
+.oc-control .input { width: auto; min-width: 120px; height: 34px; color: var(--ink); font-weight: 600; }
+.badge.accent { background: var(--accent-soft); color: var(--accent); }
+.oc-search { position: relative; width: 300px; }
+.oc-search > svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--ink-3); pointer-events: none; z-index: 1; }
+.oc-search .input { height: 36px; padding-left: 34px; font-weight: 600; }
+.oc-search-value { position: absolute; left: 35px; right: 10px; top: 50%; transform: translateY(-50%); display: flex; align-items: baseline; gap: 8px; pointer-events: none; white-space: nowrap; overflow: hidden; font-size: 13px; }
+.oc-search-value strong { font-weight: 700; }
+.oc-search-list { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 30; max-height: 380px; overflow: auto; margin: 0; padding: 6px; list-style: none; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); box-shadow: var(--shadow); }
+.oc-search-list li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.oc-search-list li .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oc-search-list li .badge { margin-left: auto; }
+.oc-search-list li.active { background: var(--hover); }
+.oc-search-list li.empty-option { color: var(--ink-3); cursor: default; }
+.oc-updated { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.oc-stats { display: flex; flex-wrap: wrap; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.oc-stats > div { display: flex; align-items: baseline; gap: 8px; padding: 10px 18px; border-right: 1px solid var(--line); font-size: 13px; }
+.oc-stats > div:last-child { border-right: 0; }
+.oc-stats span:first-child { color: var(--ink-3); font-size: 12px; font-weight: 600; }
+.oc-stats strong { font-variant-numeric: tabular-nums; font-weight: 650; }
+.oc-wrap { position: relative; max-height: calc(100vh - 330px); min-height: 360px; overflow: auto; }
+.oc-stale { position: sticky; top: 0; left: 0; z-index: 3; padding: 8px 12px; background: var(--surface); }
+table.oc { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+table.oc th { position: sticky; z-index: 2; height: 32px; padding: 0 10px; background: var(--surface-2); color: var(--ink-3); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; border-bottom: 1px solid var(--line); }
+table.oc thead tr:first-child th { top: 0; }
+table.oc thead tr:nth-child(2) th { top: 32px; }
+table.oc th.numeric, table.oc td.numeric { text-align: right; }
+table.oc .oc-sides th { font-size: 12px; letter-spacing: 0.08em; }
+table.oc .oc-sides .call-side { text-align: right; color: var(--call); background: color-mix(in srgb, var(--call) 12%, var(--surface-2)); }
+table.oc .oc-sides .put-side { text-align: left; color: var(--put); background: color-mix(in srgb, var(--put) 12%, var(--surface-2)); }
+table.oc td { height: 30px; padding: 0 10px; border-bottom: 1px solid var(--line); white-space: nowrap; color: var(--ink-2); }
+table.oc td.itm { background: var(--warn-soft); }
+table.oc tbody tr:hover td { background: var(--hover); }
+table.oc tbody tr:hover td.itm { background: color-mix(in srgb, var(--warn) 22%, transparent); }
+table.oc td.oc-ltp { color: var(--ink); font-weight: 650; }
+table.oc td.call.oc-ltp { color: var(--call); }
+table.oc td.put.oc-ltp { color: var(--put); }
+table.oc th.strike, table.oc td.strike { width: 96px; text-align: center; background: var(--surface-3); color: var(--ink); font-weight: 700; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+table.oc tr.atm td { border-bottom-color: #fbb315; box-shadow: inset 0 1px 0 #fbb315; }
+table.oc tr.atm td.strike { background: #fbb315; color: #1b1300; }
+table.oc td.oc-oi-col { width: 130px; }
+/* Call OI: value, then a bar growing towards the strike. Puts mirror it. */
+.oc-oi { display: flex; align-items: center; gap: 8px; height: 18px; }
+.oc-oi.put { flex-direction: row-reverse; }
+.oc-oi .value { flex: none; min-width: 40px; }
+.oc-oi.call .value { text-align: left; }
+.oc-oi .track { flex: 1; display: flex; height: 10px; }
+.oc-oi.call .track { justify-content: flex-end; }
+.oc-oi .bar { height: 100%; border-radius: 3px; opacity: 0.4; }
+.oc-oi.call .bar { background: var(--call); }
+.oc-oi.put .bar { background: var(--put); }
+table.oc tr.oc-spot td { height: 20px; padding: 0; position: relative; background: var(--surface); border-bottom: 0; }
+table.oc tr.oc-spot td::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px solid var(--accent); }
+table.oc tr.oc-spot td span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 1px 10px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; white-space: nowrap; }
+table.oc tbody tr.oc-spot:hover td { background: none; }
+.oc-note { padding: 10px 18px 14px; color: var(--ink-3); font-size: 12px; }
+
 .leg-btn { height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line-strong); background: transparent; font-size: 12px; font-weight: 700; }
 .leg-btn.buy:hover, .leg-btn.buy.on { background: var(--good-soft); color: var(--good); border-color: transparent; }
 .leg-btn.sell:hover, .leg-btn.sell.on { background: var(--bad-soft); color: var(--bad); border-color: transparent; }

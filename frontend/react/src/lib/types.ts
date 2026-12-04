@@ -198,6 +198,36 @@ export interface StrikeData {
   choices: { value: string; label: string }[];
 }
 
+export interface PriceChange { points: number; percent: number }
+
+export interface ChainLeg {
+  symbol?: string;
+  lotSize?: number;
+  ltp?: number | null;
+  change?: PriceChange | null;
+  oi?: number | null;
+  volume?: number | null;
+  iv?: number | null;
+  delta?: number | null;
+  gamma?: number | null;
+  theta?: number | null;
+  vega?: number | null;
+}
+
+export interface OptionChainData {
+  index: string;
+  label: string;
+  underlying: string;
+  exchange: string;
+  expiry: string;
+  expiries: string[];
+  spot: number;
+  spotChange?: PriceChange | null;
+  vix?: number | null;
+  vixChange?: PriceChange | null;
+  rows: { strike: number; atm?: boolean; call: ChainLeg; put: ChainLeg }[];
+}
+
 export interface ManualChain {
   instrument?: string;
   exchange: string;

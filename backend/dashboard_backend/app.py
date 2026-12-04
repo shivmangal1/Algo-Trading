@@ -8,6 +8,7 @@ import hmac
 import json
 import math
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -45,6 +46,7 @@ from sqlalchemy import inspect, text
 from indian_time import configure_process_timezone
 from livedatafeed import ZerodhaWebSocketLTPFeed
 from option_chain import ZerodhaOptionChainClient
+from unified_option_chain import enrich_leg_with_calculated_greeks
 from broker.instrument_master import start_daily_master_scheduler
 from backtest import fetch_historical_candles, run_backtest
 from dashboard_backend.instrument_catalog import InstrumentCatalog, CATEGORY_LABELS
@@ -2842,6 +2844,163 @@ def manual_option_chain():
             "expiry": expiry,
             "expiries": expiries,
             "referencePrice": reference_price,
+            "rows": rows,
+        })
+    except (OSError, ValueError, KeyError, requests.RequestException) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+OPTION_CHAIN_VIX_QUOTE = "NSE:INDIA VIX"
+
+
+def _quote_change(quote: dict[str, Any]) -> dict[str, float] | None:
+    """Change from the previous close, as points and percent, or None when either price is missing."""
+    last = _safe_float(quote.get("last_price"), None)
+    close = _safe_float((quote.get("ohlc") or {}).get("close"), None)
+    if last is None or not close:
+        return None
+    return {"points": round(last - close, 2), "percent": round((last - close) / close * 100, 2)}
+
+
+OPTION_UNDERLYINGS_CACHE: dict[str, Any] = {"at": 0.0, "rows": []}
+OPTION_UNDERLYINGS_TTL_SECONDS = 1800
+
+
+def _option_chain_broker():
+    broker_id = request.args.get("brokerId", type=int)
+    broker = db.session.get(Broker, broker_id) if broker_id else None
+    if broker is None:
+        broker = Broker.query.filter(Broker.access_token_enc.isnot(None)).order_by(Broker.created_at.desc()).first()
+    return broker if broker and broker.access_token else None
+
+
+@app.get("/api/option-chain/underlyings")
+@login_required
+def option_chain_underlyings():
+    """Every underlying with listed options on NFO and BFO: indices first, then stocks A to Z."""
+    broker = _option_chain_broker()
+    if broker is None:
+        return jsonify({"error": "Initialize a Zerodha broker first"}), 400
+    cache = OPTION_UNDERLYINGS_CACHE
+    if cache["rows"] and time.monotonic() - cache["at"] < OPTION_UNDERLYINGS_TTL_SECONDS:
+        return jsonify({"underlyings": cache["rows"]})
+    try:
+        client = ZerodhaOptionChainClient(api_key=broker.api_key, access_token=broker.access_token)
+        index_labels = {item["underlying"]: item["label"] for item in INDEX_DEFAULTS.values()}
+        found: dict[tuple[str, str], dict[str, Any]] = {}
+        for exchange in ("NFO", "BFO"):
+            for row in client.get_instrument_master(exchange=exchange):
+                name = str(row.get("name") or "").strip().upper()
+                if not name or str(row.get("instrument_type") or "").upper() not in {"CE", "PE"}:
+                    continue
+                if (name, exchange) not in found:
+                    is_index = name in index_labels or name in ZerodhaOptionChainClient.UNDERLYING_QUOTE_MAP
+                    found[(name, exchange)] = {
+                        "symbol": name, "exchange": exchange,
+                        "label": index_labels.get(name, name), "kind": "index" if is_index else "stock",
+                    }
+        index_order = {item["underlying"]: position for position, item in enumerate(INDEX_DEFAULTS.values())}
+        rows = sorted(found.values(), key=lambda item: (
+            item["kind"] != "index", index_order.get(item["symbol"], len(index_order)), item["symbol"], item["exchange"],
+        ))
+        cache.update(at=time.monotonic(), rows=rows)
+        return jsonify({"underlyings": rows})
+    except (OSError, ValueError, KeyError, requests.RequestException) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.get("/api/option-chain")
+@login_required
+def option_chain_view():
+    """Read-only option chain for the Option chain page: LTP, OI, volume, IV and Greeks per strike.
+
+    Pick the underlying with `underlying` and `exchange` (any F&O index or stock), or with `index`
+    (an INDEX_DEFAULTS key such as NIFTY50).
+    """
+    requested_underlying = re.sub(r"\s+", "", str(request.args.get("underlying") or "")).upper()
+    if requested_underlying:
+        exchange = str(request.args.get("exchange") or "NFO").strip().upper()
+        if exchange not in {"NFO", "BFO"} or not re.fullmatch(r"[A-Z0-9&_-]{1,30}", requested_underlying):
+            return jsonify({"error": "Choose an F&O underlying on NFO or BFO"}), 400
+        key = next((name for name, item in INDEX_DEFAULTS.items()
+                    if item["underlying"] == requested_underlying and item["exchange"] == exchange), requested_underlying)
+        defaults = INDEX_DEFAULTS.get(key) or {"label": requested_underlying, "underlying": requested_underlying, "exchange": exchange}
+    else:
+        key = str(request.args.get("index") or "NIFTY50").strip().upper()
+        defaults = INDEX_DEFAULTS.get(key)
+        if defaults is None:
+            return jsonify({"error": "Unknown index"}), 404
+    width = max(5, min(request.args.get("strikes", default=15, type=int) or 15, 40))
+    broker = _option_chain_broker()
+    if broker is None:
+        return jsonify({"error": "Initialize a Zerodha broker first"}), 400
+    try:
+        client = ZerodhaOptionChainClient(api_key=broker.api_key, access_token=broker.access_token)
+        underlying, exchange = defaults["underlying"], defaults["exchange"]
+        all_contracts = client.get_option_contracts(underlying=underlying, exchange=exchange)
+        expiries = client.upcoming_expiries(all_contracts, datetime.now(EXCHANGE_TZ).date())
+        if not expiries:
+            raise ValueError(f"No upcoming option expiries found for {underlying} on {exchange}")
+        requested_expiry = str(request.args.get("expiry") or "").strip()
+        expiry = client._normalize_expiry(requested_expiry) if requested_expiry else expiries[0]
+        if expiry not in expiries:
+            raise ValueError("Select one of the available option expiries")
+        contracts_by_key = {
+            (str(row.get("instrument_type") or "").upper(), float(row["strike"])): row
+            for row in all_contracts if row.get("expiry") == expiry and row.get("strike") is not None
+        }
+        common_strikes = sorted(
+            {strike for option_type, strike in contracts_by_key if option_type == "CE"}
+            & {strike for option_type, strike in contracts_by_key if option_type == "PE"}
+        )
+        if not common_strikes:
+            raise ValueError(f"No option strikes found for {underlying} {expiry}")
+        # Indices use their index quote; a stock's spot is its cash-market price.
+        quote_key = (ZerodhaOptionChainClient.UNDERLYING_QUOTE_MAP.get(underlying)
+                     or f"{'BSE' if exchange == 'BFO' else 'NSE'}:{underlying}")
+        index_quotes = client.get_quotes([quote_key, OPTION_CHAIN_VIX_QUOTE])
+        spot_quote = index_quotes.get(quote_key) or {}
+        spot = _safe_float(spot_quote.get("last_price"))
+        if spot <= 0:
+            raise ValueError(f"No live underlying quote found for {underlying}")
+        atm_index = min(range(len(common_strikes)), key=lambda index: abs(common_strikes[index] - spot))
+        visible_strikes = common_strikes[max(0, atm_index - width): atm_index + width + 1]
+        option_quotes = client.get_quotes([
+            f"{exchange}:{contracts_by_key[(option_type, strike)]['tradingsymbol']}"
+            for strike in visible_strikes for option_type in ("CE", "PE")
+        ])
+        rows = []
+        for strike in visible_strikes:
+            legs = {}
+            for option_type in ("CE", "PE"):
+                contract = contracts_by_key[(option_type, strike)]
+                quote = option_quotes.get(f"{exchange}:{contract['tradingsymbol']}") or {}
+                leg = {
+                    "symbol": contract.get("tradingsymbol"),
+                    "lotSize": int(contract.get("lot_size") or 1),
+                    "ltp": _safe_float(quote.get("last_price"), None),
+                    "change": _quote_change(quote),
+                    "oi": _safe_float(quote.get("oi"), None),
+                    "volume": _safe_float(quote.get("volume"), None),
+                    "iv": None, "delta": None, "gamma": None, "theta": None, "vega": None,
+                }
+                enrich_leg_with_calculated_greeks(
+                    leg, underlying_ltp=spot, strike=strike, expiry=expiry, option_type=option_type,
+                )
+                legs[option_type] = leg
+            rows.append({"strike": strike, "atm": strike == common_strikes[atm_index], "call": legs["CE"], "put": legs["PE"]})
+        vix_quote = index_quotes.get(OPTION_CHAIN_VIX_QUOTE) or {}
+        return jsonify({
+            "index": key,
+            "label": defaults["label"],
+            "underlying": underlying,
+            "exchange": exchange,
+            "expiry": expiry,
+            "expiries": expiries,
+            "spot": spot,
+            "spotChange": _quote_change(spot_quote),
+            "vix": _safe_float(vix_quote.get("last_price"), None),
+            "vixChange": _quote_change(vix_quote),
             "rows": rows,
         })
     except (OSError, ValueError, KeyError, requests.RequestException) as exc:
