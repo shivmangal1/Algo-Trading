@@ -8,12 +8,13 @@ import { StoplossDialog } from "./dialogs/StoplossDialog";
 import { StrategyDialog } from "./dialogs/StrategyDialog";
 import { BacktestPage } from "./pages/Backtest";
 import { BooksPage } from "./pages/Books";
+import { ConsolePage } from "./pages/Console";
 import { OverviewPage } from "./pages/Overview";
 import { StrategiesPage } from "./pages/Strategies";
 import { useStore } from "./state/store";
 
-export type Route = "overview" | "strategies" | "books" | "backtest";
-const ROUTES: Route[] = ["overview", "strategies", "books", "backtest"];
+export type Route = "overview" | "strategies" | "console" | "books" | "backtest";
+const ROUTES: Route[] = ["overview", "strategies", "console", "books", "backtest"];
 
 function currentRoute(): Route {
   const name = location.hash.replace(/^#\/?/, "") as Route;
@@ -39,7 +40,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const titles: Record<Route, string> = { overview: "Overview", strategies: "Strategies", books: "Trading books", backtest: "Backtest" };
+    const titles: Record<Route, string> = { overview: "Overview", strategies: "Strategies", console: "Live console", books: "Trading books", backtest: "Backtest" };
     document.title = `${titles[route]} · Shiv Algo`;
   }, [route]);
 
@@ -58,6 +59,7 @@ export function App() {
         <main className="content" id="main">
           {route === "overview" && <OverviewPage />}
           {route === "strategies" && <StrategiesPage />}
+          {route === "console" && <ConsolePage />}
           {route === "books" && <BooksPage />}
           {route === "backtest" && <BacktestPage />}
         </main>

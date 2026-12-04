@@ -1,10 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { applyPositionLtps, currentPnlRows, filterAndSort, parseBookTimestamp, stabilizeBooks } from "./books";
+import { applyPositionLtps, currentPnlRows, filterAndSort, groupPositions, parseBookTimestamp, positionUnderlying, stabilizeBooks } from "./books";
 import { csvLooksLikeEquityScreener, instrumentsToCsv, parseInstrumentCsv, tradeBookCsv } from "./csv";
 import { marketSession, signedMoney } from "./format";
 import {
   buildBacktestPayload, buildStrategyPayload, ExpiryCache, initialBacktestForm, initialStrategyForm, stopLossSummary, strategyCardView,
 } from "./strategy";
+
+describe("position groups", () => {
+  it("finds the underlying of monthly, weekly and futures contracts", () => {
+    const of = (tradingsymbol: string) => positionUnderlying({ tradingsymbol });
+    expect(of("NIFTY24DEC24500PE")).toBe("NIFTY");
+    expect(of("NIFTY2612324500CE")).toBe("NIFTY");
+    expect(of("BANKNIFTY24DECFUT")).toBe("BANKNIFTY");
+    expect(of("NIFTYNXT5024DEC70000CE")).toBe("NIFTYNXT50");
+    expect(of("SENSEX24D1081000PE")).toBe("SENSEX");
+    expect(of("M&M24DECFUT")).toBe("M&M");
+    expect(of("RELIANCE")).toBe("RELIANCE");
+  });
+
+  it("totals quantity and P&L per underlying and exchange, sorted by name", () => {
+    const groups = groupPositions([
+      { tradingsymbol: "NIFTY24DECFUT", exchange: "NFO", quantity: 65, pnl: 100 },
+      { tradingsymbol: "BANKNIFTY24DEC52000CE", exchange: "NFO", quantity: -30, pnl: -50 },
+      { tradingsymbol: "NIFTY24DEC24500CE", exchange: "NFO", quantity: -65, pnl: 25 },
+      { tradingsymbol: "NIFTY24DEC24000PE", exchange: "NFO", quantity: 0, pnl: 10 },
+    ]);
+    expect(groups.map(group => [group.name, group.rows.length, group.quantity, group.pnl, group.open]))
+      .toEqual([["BANKNIFTY", 1, -30, -50, 1], ["NIFTY", 3, 0, 135, 2]]);
+  });
+});
 
 describe("book timestamps", () => {
   it("treats naive broker times as IST and validates the calendar", () => {

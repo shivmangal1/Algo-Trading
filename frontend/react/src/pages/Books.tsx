@@ -3,7 +3,7 @@ import { IconDownload, IconPlus, IconRefresh, IconSearch } from "../components/i
 import { Segmented, Spinner } from "../components/ui";
 import { api, downloadBlob, postJson } from "../lib/api";
 import {
-  BOOK_COLUMNS, TIME_COLUMNS, bookDateParts, bookModeRows, currentPnlRows, filterAndSort, orderRowKey, positionRowKey,
+  BOOK_COLUMNS, TIME_COLUMNS, bookDateParts, bookModeRows, currentPnlRows, filterAndSort, groupPositions, orderRowKey, positionRowKey,
   rowMode, stopOf, type BookSort, type BookTab,
 } from "../lib/books";
 import { tradeBookCsv } from "../lib/csv";
@@ -88,7 +88,11 @@ export function BooksPage() {
   const [exiting, setExiting] = useState<Set<string>>(new Set());
   const [cancelling, setCancelling] = useState<Set<string>>(new Set());
 
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
   useEffect(() => setSort(null), [bookTab]);
+  useEffect(() => setSelected(new Set()), [bookMode]);
 
   const isPnl = bookTab === "pnl";
   const isPositions = bookTab === "positions";
@@ -98,6 +102,20 @@ export function BooksPage() {
   const rows = useMemo(() => filterAndSort(allRows, query, sort, bookTab), [allRows, query, sort, bookTab]);
   const modeLabel = bookMode === "paper" ? "Paper" : "Live";
   const filtered = Boolean(query.trim());
+  const groups = useMemo(() => (isPositions ? groupPositions(rows) : []), [isPositions, rows]);
+  const canExit = (row: BookRow) => Boolean(row.exitable) && Number(row.quantity) !== 0;
+  const exitableRows = isPositions ? rows.filter(canExit) : [];
+  const selectedRows = exitableRows.filter(row => selected.has(positionRowKey(row)));
+  const toggleSelection = (targets: BookRow[], on: boolean) => setSelected(current => {
+    const next = new Set(current);
+    targets.forEach(row => (on ? next.add(positionRowKey(row)) : next.delete(positionRowKey(row))));
+    return next;
+  });
+  const toggleGroup = (key: string) => setCollapsed(current => {
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
 
   const refresh = async () => {
     setRefreshing(true);
@@ -111,30 +129,46 @@ export function BooksPage() {
   const detailKey = (row: BookRow) => (isPositions ? positionRowKey(row) : orderRowKey(row));
   const openDetails = (row: BookRow) => openDialog({ kind: "bookDetails", tab: isPositions ? "positions" : "orders", key: detailKey(row) });
 
-  const exitPosition = async (row: BookRow) => {
-    const key = positionRowKey(row);
-    if (!row.exitable || exiting.has(key)) return;
-    const side = Number(row.quantity) > 0 ? "SELL" : "BUY";
-    const ok = await confirm({
-      title: `Exit ${row.tradingsymbol}?`,
-      message: `Exit ${Math.abs(Number(row.quantity))} units of ${row.tradingsymbol}? A ${side} MARKET order will be submitted.`,
-      confirmLabel: `${side} at market`, danger: rowMode(row) === "live",
+  /** Square off one or more positions with MARKET orders, one request per position (same API as a single exit). */
+  const exitPositions = async (candidates: BookRow[], title?: string) => {
+    const targets = candidates.filter(row => row.exitable && Number(row.quantity) !== 0 && !exiting.has(positionRowKey(row)));
+    if (!targets.length) { toast("No open positions to square off.", "info"); return; }
+    const sideOf = (row: BookRow) => (Number(row.quantity) > 0 ? "SELL" : "BUY");
+    const single = targets.length === 1 ? targets[0] : null;
+    const ok = await confirm(single ? {
+      title: `Exit ${single.tradingsymbol}?`,
+      message: `Exit ${Math.abs(Number(single.quantity))} units of ${single.tradingsymbol}? A ${sideOf(single)} MARKET order will be submitted.`,
+      confirmLabel: `${sideOf(single)} at market`, danger: rowMode(single) === "live",
+    } : {
+      title: title || `Square off ${targets.length} positions?`,
+      message: `${targets.length} MARKET orders will be submitted${targets.some(row => rowMode(row) === "live") ? " to your broker" : ""}:`,
+      lines: targets.map(row => `${sideOf(row)} ${Math.abs(Number(row.quantity))} × ${row.tradingsymbol}`),
+      confirmLabel: `Square off ${targets.length} positions`, danger: true,
     });
     if (!ok) return;
-    setExiting(current => new Set(current).add(key));
-    try {
-      const result = await postJson("/api/net-positions/exit", {
-        mode: rowMode(row), brokerId: row.broker_id, tradingsymbol: row.tradingsymbol, exchange: row.exchange,
-        product: row.product, tradeId: row.trade_id || "", positionOrigin: row.position_origin || "broker",
-      });
-      toast(result.message || `Exit submitted for ${row.tradingsymbol}.`, "success");
-      await loadBooks();
-    } catch (error) {
-      toast((error as Error).message);
-    } finally {
-      setExiting(current => { const next = new Set(current); next.delete(key); return next; });
+    const keys = targets.map(positionRowKey);
+    setExiting(current => new Set([...current, ...keys]));
+    const failures: string[] = [];
+    let lastMessage = "";
+    for (const row of targets) {
+      try {
+        const result = await postJson("/api/net-positions/exit", {
+          mode: rowMode(row), brokerId: row.broker_id, tradingsymbol: row.tradingsymbol, exchange: row.exchange,
+          product: row.product, tradeId: row.trade_id || "", positionOrigin: row.position_origin || "broker",
+        });
+        lastMessage = result.message || `Exit submitted for ${row.tradingsymbol}.`;
+      } catch (error) {
+        failures.push(`${row.tradingsymbol}: ${(error as Error).message}`);
+      } finally {
+        setExiting(current => { const next = new Set(current); next.delete(positionRowKey(row)); return next; });
+      }
     }
+    setSelected(current => { const next = new Set(current); keys.forEach(key => next.delete(key)); return next; });
+    if (failures.length) toast(`${targets.length - failures.length} of ${targets.length} exits submitted. Failed: ${failures.join("; ")}`);
+    else toast(single ? lastMessage : `Exit orders submitted for ${targets.length} positions.`, "success");
+    await loadBooks();
   };
+  const exitPosition = (row: BookRow) => exitPositions([row]);
 
   const cancelOrder = async (row: BookRow) => {
     const key = orderRowKey(row);
@@ -269,6 +303,21 @@ export function BooksPage() {
             </div>
           </div>
           <div className="left">
+            {isPositions && selectedRows.length > 0 && (
+              <button type="button" className="btn sm danger" onClick={() => exitPositions(selectedRows)}>
+                Square off selected ({selectedRows.length})
+              </button>
+            )}
+            {isPositions && exitableRows.length > 1 && selectedRows.length === 0 && (
+              <button type="button" className="btn sm danger-ghost" onClick={() => exitPositions(exitableRows, `Square off all ${modeLabel.toLowerCase()} positions${filtered ? " shown" : ""}?`)}>
+                Square off all
+              </button>
+            )}
+            {isPositions && groups.length > 1 && (
+              <button type="button" className="btn sm ghost" onClick={() => setCollapsed(collapsed.size ? new Set() : new Set(groups.map(group => group.key)))}>
+                {collapsed.size ? "Expand all" : "Collapse all"}
+              </button>
+            )}
             <TradeCsv />
             <button type="button" className="btn sm ghost icon" onClick={refresh} disabled={refreshing} aria-label="Refresh books" title="Refresh books">
               {refreshing ? <Spinner /> : <IconRefresh size={16} />}
@@ -299,6 +348,14 @@ export function BooksPage() {
           <table className="data" aria-label={TABLE_LABELS[bookTab]}>
             <thead>
               <tr>
+                {isPositions && (
+                  <th className="check">
+                    <input type="checkbox" aria-label="Select all open positions" disabled={!exitableRows.length}
+                      checked={exitableRows.length > 0 && selectedRows.length === exitableRows.length}
+                      ref={node => { if (node) node.indeterminate = selectedRows.length > 0 && selectedRows.length < exitableRows.length; }}
+                      onChange={event => toggleSelection(exitableRows, event.target.checked)} />
+                  </th>
+                )}
                 {columns.map(column => {
                   if (column.key === "actions" || column.key === "position_actions") return <th key={column.key}><span className="sr-only">Actions</span></th>;
                   const active = sort?.key === column.key;
@@ -312,6 +369,53 @@ export function BooksPage() {
                 })}
               </tr>
             </thead>
+            {isPositions && rows.length ? groups.map(group => {
+              const open = !collapsed.has(group.key);
+              const groupExitable = group.rows.filter(canExit);
+              const groupSelected = groupExitable.filter(row => selected.has(positionRowKey(row)));
+              const busy = groupExitable.some(row => exiting.has(positionRowKey(row)));
+              return (
+                <tbody key={group.key}>
+                  <tr className="group-row">
+                    <td className="check">
+                      <input type="checkbox" aria-label={`Select all ${group.name} positions`} disabled={!groupExitable.length}
+                        checked={groupExitable.length > 0 && groupSelected.length === groupExitable.length}
+                        ref={node => { if (node) node.indeterminate = groupSelected.length > 0 && groupSelected.length < groupExitable.length; }}
+                        onChange={event => toggleSelection(groupExitable, event.target.checked)} />
+                    </td>
+                    <td colSpan={3}>
+                      <button type="button" className="group-toggle" aria-expanded={open} onClick={() => toggleGroup(group.key)}>
+                        <svg className="group-icon" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                          <circle cx="9" cy="9" r="9" />
+                          <path d={open ? "M5 9h8" : "M5 9h8M9 5v8"} />
+                        </svg>
+                        <strong>{group.name}</strong>
+                        {group.exchange ? <span className="badge">{group.exchange}</span> : null}
+                        <small>{group.rows.length} position{group.rows.length === 1 ? "" : "s"}{group.open !== group.rows.length ? ` · ${group.open} open` : ""}</small>
+                      </button>
+                    </td>
+                    <td className={`numeric ${group.quantity < 0 ? "negative" : ""}`}>{group.quantity.toLocaleString("en-IN")}</td>
+                    <td colSpan={3} className="muted" style={{ fontSize: 12 }}>Group total</td>
+                    <td className={`numeric ${pnlTone(group.pnl)}`}><strong>{signedMoney(group.pnl)}</strong></td>
+                    <td>
+                      {groupExitable.length
+                        ? <button type="button" className="btn sm danger-ghost" disabled={busy} onClick={() => exitPositions(groupExitable, `Square off ${group.name}?`)}>{busy ? <Spinner /> : null}Square off</button>
+                        : <span className="muted">—</span>}
+                    </td>
+                  </tr>
+                  {open && group.rows.map(row => (
+                    <tr key={positionRowKey(row)} className={`clickable${Number(row.quantity) === 0 ? " closed" : ""}${selected.has(positionRowKey(row)) ? " selected" : ""}`}
+                      onClick={event => { if (!(event.target as HTMLElement).closest("button, a, input, select, label")) openDetails(row); }}>
+                      <td className="check" onClick={event => event.stopPropagation()}>
+                        <input type="checkbox" aria-label={`Select ${row.tradingsymbol}`} disabled={!canExit(row)}
+                          checked={selected.has(positionRowKey(row))} onChange={event => toggleSelection([row], event.target.checked)} />
+                      </td>
+                      {columns.map(column => cell(row, column.key))}
+                    </tr>
+                  ))}
+                </tbody>
+              );
+            }) : (
             <tbody>
               {rows.length ? rows.map(row => {
                 const key = hasDetails ? detailKey(row) : `${row.trade_id || ""}|${row.tradingsymbol}|${row.fill_timestamp || ""}|${row.source || ""}|${row.broker_id || ""}`;
@@ -322,13 +426,14 @@ export function BooksPage() {
                   </tr>
                 );
               }) : (
-                <tr><td colSpan={columns.length}><div className="empty"><strong>{emptyText}</strong></div></td></tr>
+                <tr><td colSpan={columns.length + (isPositions ? 1 : 0)}><div className="empty"><strong>{emptyText}</strong></div></td></tr>
               )}
             </tbody>
+            )}
             {booksLoaded && isPositions && (
               <tfoot>
                 <tr>
-                  <td colSpan={7}>{filtered ? "Filtered positions" : "Positions"} P&amp;L</td>
+                  <td colSpan={8}>{filtered ? "Filtered positions" : "Positions"} P&amp;L</td>
                   <td className={`numeric ${pnlTone(positionsTotal)}`}>{signedMoney(positionsTotal)}</td>
                   <td />
                 </tr>

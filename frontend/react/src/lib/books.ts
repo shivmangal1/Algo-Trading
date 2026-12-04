@@ -133,6 +133,33 @@ export function filterAndSort(rows: BookRow[], query: string, sort: BookSort | n
   });
 }
 
+const DERIVATIVE_SYMBOL = /^(.+?)(\d{2}(?:[A-Z]{3}|[1-9OND]\d{2}))(\d*(?:\.\d+)?)(CE|PE|FUT)$/;
+
+/** The underlying of a contract: NIFTY24DEC24500PE → NIFTY, BANKNIFTY24DECFUT → BANKNIFTY. Equities stay as they are. */
+export function positionUnderlying(row: BookRow): string {
+  const symbol = String(row.tradingsymbol || "").toUpperCase();
+  return symbol.match(DERIVATIVE_SYMBOL)?.[1] || symbol || "—";
+}
+
+export interface PositionGroup { key: string; name: string; exchange: string; rows: BookRow[]; quantity: number; pnl: number; open: number }
+
+/** Group positions by underlying and exchange, like a broker's position screen. Row order inside a group is kept. */
+export function groupPositions(rows: BookRow[]): PositionGroup[] {
+  const groups = new Map<string, PositionGroup>();
+  for (const row of rows) {
+    const name = positionUnderlying(row);
+    const exchange = String(row.exchange || "");
+    const key = `${name}|${exchange}`;
+    if (!groups.has(key)) groups.set(key, { key, name, exchange, rows: [], quantity: 0, pnl: 0, open: 0 });
+    const group = groups.get(key)!;
+    group.rows.push(row);
+    group.quantity += Number(row.quantity || 0);
+    group.pnl += Number(row.pnl || 0);
+    if (Number(row.quantity) !== 0) group.open += 1;
+  }
+  return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name) || a.exchange.localeCompare(b.exchange));
+}
+
 /** Apply 1-second WebSocket prices to open positions and adjust the P&L totals by the change. */
 export function applyPositionLtps(books: Books, prices: Record<string, { last_price?: number | null }>): Books {
   let totalDelta = 0;
