@@ -408,6 +408,22 @@ table.oc tr.oc-spot td span { position: absolute; left: 50%; top: 50%; transform
 table.oc tbody tr.oc-spot:hover td { background: none; }
 .oc-note { padding: 10px 18px 14px; color: var(--ink-3); font-size: 12px; }
 
+/* ------------------------------------------------------------ scanner */
+.sc-meta { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.sc-meta strong { color: var(--ink); font-size: 13px; }
+.sc-progress { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.sc-progress .track { width: 120px; height: 6px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.sc-progress .bar { display: block; height: 100%; border-radius: 99px; background: var(--accent); transition: width 0.3s ease; }
+.sc-alert { padding-top: 0; }
+table.sc-table td, table.sc-table th { font-variant-numeric: tabular-nums; }
+table.sc-table .sc-rank { width: 44px; padding-right: 4px; }
+table.sc-table td.sc-name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; font-size: 12px; }
+.sc-symbol { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; }
+.sc-symbol:hover { text-decoration: underline; }
+.sc-conditions { padding: 12px 18px 16px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12px; }
+.sc-conditions summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
+.sc-conditions ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 3px; }
+
 .leg-btn { height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line-strong); background: transparent; font-size: 12px; font-weight: 700; }
 .leg-btn.buy:hover, .leg-btn.buy.on { background: var(--good-soft); color: var(--good); border-color: transparent; }
 .leg-btn.sell:hover, .leg-btn.sell.on { background: var(--bad-soft); color: var(--bad); border-color: transparent; }

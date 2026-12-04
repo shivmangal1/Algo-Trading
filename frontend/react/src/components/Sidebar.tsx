@@ -1,7 +1,7 @@
 import type { Route } from "../App";
 import { bookModeRows } from "../lib/books";
 import { useStore } from "../state/store";
-import { IconBolt, IconBook, IconChevronLeft, IconGrid, IconHistory, IconLayers, IconTerminal } from "./icons";
+import { IconBolt, IconBook, IconChevronLeft, IconGrid, IconHistory, IconLayers, IconSearch, IconTerminal } from "./icons";
 
 export function Sidebar({ route, collapsed, onToggle }: { route: Route; collapsed: boolean; onToggle: () => void }) {
   const { data, books } = useStore();
@@ -14,6 +14,7 @@ export function Sidebar({ route, collapsed, onToggle }: { route: Route; collapse
     { route: "console", label: "Live console", icon: <IconTerminal /> },
     { route: "books", label: "Trading books", icon: <IconBook />, count: openPositions || undefined },
     { route: "chain", label: "Option chain", icon: <IconLayers /> },
+    { route: "scanner", label: "Scanner", icon: <IconSearch /> },
     { route: "backtest", label: "Backtest", icon: <IconHistory /> },
   ];
   return (

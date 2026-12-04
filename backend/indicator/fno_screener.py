@@ -1,0 +1,242 @@
+"""Daily momentum scan of F&O stocks, the same conditions as this Chartink "futures" scan:
+
+    latest close > 1 day ago close
+    and latest close > latest sma(close, 200)
+    and latest close > latest sma(close, 50)
+    and latest sma(volume * close, 50)  > 20,00,00,000      (average daily turnover above ₹20 crore)
+    and latest sma(volume * close, 100) > 20,00,00,000
+    and ( latest avg true range(1) > 0.85 * latest avg true range(20)
+          or latest avg true range(1) > 0.85 * latest avg true range(100) )
+    and latest close > latest low + (latest high - latest low) * 0.4     (closed in the upper 60% of the day's range)
+
+The universe is every stock with futures on NFO (index futures are left out, as on Chartink).
+Each match is also given its Relative Strength (RS-123 vs Nifty 50) from relative_strength.py.
+
+Usage (from the project root, with the dashboard's Zerodha session initialized):
+
+    python backend/indicator/fno_screener.py
+    python backend/indicator/fno_screener.py --show-all          # every stock, with the conditions it failed
+
+ATR is an EMA of the true range, as on Chartink. "avg true range(1)" is the latest true range.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time as clock
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from indicator.relative_strength import DEFAULT_PERIOD as RS_PERIOD, relative_strength, zerodha_credentials  # noqa: E402
+
+TURNOVER_MIN = 200_000_000          # ₹20 crore
+ATR_FACTOR = 0.85
+RANGE_POSITION = 0.4
+HISTORY_CALENDAR_DAYS = 420         # about 285 sessions: enough for SMA 200, ATR 100 and RS-123
+INDEX_FUTURES = {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "SENSEX", "BANKEX"}
+REQUEST_GAP_SECONDS = 0.35          # Zerodha allows about 3 historical requests a second
+NIFTY_50_TOKEN = 256265
+
+
+@dataclass
+class Candle:
+    day: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+def sma(values: Sequence[float], length: int) -> float | None:
+    return sum(values[-length:]) / length if len(values) >= length else None
+
+
+def true_ranges(candles: Sequence[Candle]) -> list[float]:
+    ranges = []
+    for index, candle in enumerate(candles):
+        if index == 0:
+            ranges.append(candle.high - candle.low)
+        else:
+            previous = candles[index - 1].close
+            ranges.append(max(candle.high - candle.low, abs(candle.high - previous), abs(candle.low - previous)))
+    return ranges
+
+
+def atr(candles: Sequence[Candle], length: int) -> float | None:
+    """ATR as Chartink computes it: an EMA of the true range, alpha = 2 / (length + 1), seeded with the first TR.
+
+    Checked against Chartink's own result list for this scan: the EMA version reproduced all 47 of its
+    stocks, while Wilder's smoothing (TradingView's default) missed FORCEMOT and let RADICO, INDHOTEL
+    and BSE through.
+    """
+    ranges = true_ranges(candles)
+    if len(ranges) < length:
+        return None
+    alpha = 2.0 / (length + 1)
+    value = ranges[0]
+    for tr in ranges[1:]:
+        value = tr * alpha + value * (1 - alpha)
+    return value
+
+
+def scan(candles: Sequence[Candle]) -> dict[str, Any]:
+    """Evaluate every condition on the latest candle. `passed` is True only when all of them hold."""
+    if len(candles) < 201:
+        return {"passed": False, "failed": ["not enough history (needs 200+ sessions)"]}
+    closes = [c.close for c in candles]
+    turnover = [c.close * c.volume for c in candles]
+    last, previous = candles[-1], candles[-2]
+    values = {
+        "close": last.close,
+        "change_pct": (last.close / previous.close - 1) * 100,
+        "volume": last.volume,
+        "sma50": sma(closes, 50),
+        "sma200": sma(closes, 200),
+        "turnover50": sma(turnover, 50),
+        "turnover100": sma(turnover, 100),
+        "atr1": atr(candles, 1),
+        "atr20": atr(candles, 20),
+        "atr100": atr(candles, 100),
+        "range_position": (last.close - last.low) / (last.high - last.low) if last.high > last.low else 0.0,
+    }
+    checks = {
+        "close > previous close": last.close > previous.close,
+        "close > SMA 200": last.close > values["sma200"],
+        "close > SMA 50": last.close > values["sma50"],
+        "SMA(turnover, 50) > ₹20 Cr": values["turnover50"] > TURNOVER_MIN,
+        "SMA(turnover, 100) > ₹20 Cr": values["turnover100"] > TURNOVER_MIN,
+        "ATR(1) > 0.85 × ATR(20) or ATR(100)": (
+            values["atr1"] > ATR_FACTOR * values["atr20"] or values["atr1"] > ATR_FACTOR * values["atr100"]
+        ),
+        "close in upper 60% of day's range": last.close > last.low + (last.high - last.low) * RANGE_POSITION,
+    }
+    return {**values, "passed": all(checks.values()), "failed": [name for name, ok in checks.items() if not ok]}
+
+
+# ------------------------------------------------------------------ Zerodha
+
+def fno_stocks(kite: Any) -> list[tuple[str, int, str]]:
+    """(symbol, NSE cash token, company name) for every stock with futures on NFO."""
+    names = {
+        str(row.get("name") or "").upper()
+        for row in kite.instruments("NFO")
+        if str(row.get("instrument_type") or "").upper() == "FUT"
+    } - INDEX_FUTURES
+    cash = {
+        str(row.get("tradingsymbol") or "").upper(): (int(row["instrument_token"]), str(row.get("name") or ""))
+        for row in kite.instruments("NSE")
+    }
+    return sorted((name, *cash[name]) for name in names if name in cash)
+
+
+def daily_candles(kite: Any, token: int) -> list[Candle]:
+    end = datetime.combine(date.today(), time(15, 30))
+    rows = kite.historical_data(token, end - timedelta(days=HISTORY_CALENDAR_DAYS), end, "day")
+    candles = []
+    for row in rows:
+        stamp = row["date"]
+        stamp = stamp.replace(tzinfo=None) if isinstance(stamp, datetime) else datetime.combine(stamp, time())
+        candles.append(Candle(stamp, float(row["open"]), float(row["high"]), float(row["low"]),
+                              float(row["close"]), float(row.get("volume") or 0)))
+    return candles
+
+
+CONDITIONS = [
+    "Close > previous close",
+    "Close > SMA(close, 200)",
+    "Close > SMA(close, 50)",
+    "SMA(volume × close, 50) > ₹20 Cr",
+    "SMA(volume × close, 100) > ₹20 Cr",
+    "ATR(1) > 0.85 × ATR(20)  or  ATR(1) > 0.85 × ATR(100)",
+    "Close > low + 40% of the day's range",
+]
+
+
+def run_scan(
+    kite: Any,
+    progress: Callable[[int, int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """Scan every F&O stock. `progress(done, total)` is called as it goes; `should_stop()` ends it early."""
+    nifty = daily_candles(kite, NIFTY_50_TOKEN)
+    nifty_closes = [(c.day, c.close) for c in nifty]
+    universe = fno_stocks(kite)
+    matches: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    for index, (symbol, instrument_token, company) in enumerate(universe, 1):
+        if should_stop and should_stop():
+            raise RuntimeError("Scan stopped")
+        try:
+            candles = daily_candles(kite, instrument_token)
+        except Exception as exc:  # one bad symbol must not stop the scan
+            failures.append({"symbol": symbol, "failed": [f"data error: {exc}"]})
+            continue
+        finally:
+            clock.sleep(REQUEST_GAP_SECONDS)
+            if progress:
+                progress(index, len(universe))
+        result = scan(candles)
+        if result["passed"]:
+            rows = relative_strength([(c.day, c.close) for c in candles], nifty_closes, period=RS_PERIOD)
+            matches.append({"symbol": symbol, "name": company, **result, "rs": rows[-1].rs if rows else None})
+        else:
+            failures.append({"symbol": symbol, "failed": result["failed"]})
+    matches.sort(key=lambda item: item["change_pct"], reverse=True)
+    return {
+        "session": nifty[-1].day.date().isoformat() if nifty else None,
+        "universe": len(universe),
+        "conditions": CONDITIONS,
+        "rsPeriod": RS_PERIOD,
+        "matches": matches,
+        "failures": failures,
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Chartink-style momentum scan of F&O stocks, with RS-123.")
+    parser.add_argument("--show-all", action="store_true", help="Also list stocks that failed, with the conditions they missed")
+    args = parser.parse_args(argv)
+
+    from kiteconnect import KiteConnect
+
+    api_key, token = zerodha_credentials()
+    kite = KiteConnect(api_key=api_key)
+    kite.set_access_token(token)
+
+    def report(done: int, total: int) -> None:
+        if done % 50 == 0 or done == total:
+            print(f"  {done}/{total} scanned", flush=True)
+
+    print("Scanning F&O stocks on daily candles…", flush=True)
+    outcome = run_scan(kite, progress=report)
+    matches = sorted(outcome["matches"], key=lambda item: item["rs"] if item["rs"] is not None else float("-inf"), reverse=True)
+    failures = [(item["symbol"], item["failed"]) for item in outcome["failures"]]
+    print(f"\n{len(matches)} of {outcome['universe']} F&O stocks pass every condition on {outcome['session']} "
+          f"(sorted by RS-{RS_PERIOD} vs Nifty 50)\n")
+    header = (f"{'#':>3}  {'Symbol':<14}{'Close':>11}{'Chg %':>8}{'SMA 50':>11}{'SMA 200':>11}"
+              f"{'Turnover50 Cr':>15}{'TR/ATR20':>10}{'Range pos':>11}{'RS-123':>10}")
+    print(header)
+    print("-" * len(header))
+    for rank, item in enumerate(matches, 1):
+        rs = "—" if item["rs"] is None else f"{item['rs'] * 100:+.2f}%"
+        print(f"{rank:>3}  {item['symbol']:<14}{item['close']:>11,.2f}{item['change_pct']:>+8.2f}{item['sma50']:>11,.2f}"
+              f"{item['sma200']:>11,.2f}{item['turnover50'] / 1e7:>15,.1f}{item['atr1'] / item['atr20']:>10.2f}"
+              f"{item['range_position'] * 100:>10.0f}%{rs:>10}")
+    if args.show_all:
+        print("\nFailed:")
+        for symbol, failed in failures:
+            print(f"  {symbol:<14}{'; '.join(failed)}")
+    print()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

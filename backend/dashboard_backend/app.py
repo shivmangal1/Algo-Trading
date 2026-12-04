@@ -3007,6 +3007,73 @@ def option_chain_view():
         return jsonify({"error": str(exc)}), 400
 
 
+# ------------------------------------------------------------------ F&O scanner (indicator/fno_screener.py)
+
+SCANNER_RESULT_PATH = ROOT_DIR / "cache" / "fno_scanner.json"
+SCANNER_LOCK = threading.Lock()
+SCANNER_STATE: dict[str, Any] = {"running": False, "done": 0, "total": 0, "error": None, "startedAt": None}
+
+
+def _scanner_saved_result() -> dict[str, Any] | None:
+    try:
+        return json.loads(SCANNER_RESULT_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _scanner_worker(api_key: str, access_token: str) -> None:
+    from indicator.fno_screener import run_scan
+
+    def progress(done: int, total: int) -> None:
+        with SCANNER_LOCK:
+            SCANNER_STATE.update(done=done, total=total)
+
+    try:
+        kite = KiteConnect(api_key=api_key)
+        kite.set_access_token(access_token)
+        outcome = run_scan(kite, progress=progress)
+        outcome["matches"] = [{key: value for key, value in item.items() if key != "failed"} for item in outcome["matches"]]
+        outcome.pop("failures", None)
+        outcome["scannedAt"] = datetime.now().isoformat(timespec="seconds")
+        SCANNER_RESULT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        SCANNER_RESULT_PATH.write_text(json.dumps(outcome), encoding="utf-8")
+        error = None
+    except Exception as exc:  # report any failure to the page instead of losing the thread silently
+        error = str(exc) or exc.__class__.__name__
+    with SCANNER_LOCK:
+        SCANNER_STATE.update(running=False, error=error)
+
+
+@app.get("/api/scanner")
+@login_required
+def scanner_status():
+    """Progress of the running scan, if any, and the last finished result."""
+    with SCANNER_LOCK:
+        state = dict(SCANNER_STATE)
+    return jsonify({**state, "result": _scanner_saved_result()})
+
+
+@app.post("/api/scanner/run")
+@login_required
+def scanner_run():
+    """Start a scan of every F&O stock on daily candles. It takes a minute or two (Zerodha rate limits)."""
+    payload = request.get_json(silent=True) or {}
+    broker_id = payload.get("brokerId")
+    broker = db.session.get(Broker, int(broker_id)) if str(broker_id or "").isdigit() else None
+    if broker is None:
+        broker = Broker.query.filter(Broker.access_token_enc.isnot(None)).order_by(Broker.created_at.desc()).first()
+    if broker is None or not broker.access_token:
+        return jsonify({"error": "Initialize a Zerodha broker first"}), 400
+    with SCANNER_LOCK:
+        if SCANNER_STATE["running"]:
+            return jsonify({"error": "A scan is already running"}), 409
+        SCANNER_STATE.update(running=True, done=0, total=0, error=None,
+                             startedAt=datetime.now().isoformat(timespec="seconds"))
+    threading.Thread(target=_scanner_worker, args=(broker.api_key, broker.access_token),
+                     name="fno-scanner", daemon=True).start()
+    return jsonify({"started": True}), 202
+
+
 @app.get("/api/strategies/<key>/expiries")
 @login_required
 def strategy_expiries(key: str):
