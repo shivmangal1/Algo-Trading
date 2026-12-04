@@ -1,0 +1,48 @@
+import type { Route } from "../App";
+import { bookModeRows } from "../lib/books";
+import { useStore } from "../state/store";
+import { IconBolt, IconBook, IconChevronLeft, IconGrid, IconHistory } from "./icons";
+
+export function Sidebar({ route, collapsed, onToggle }: { route: Route; collapsed: boolean; onToggle: () => void }) {
+  const { data, books } = useStore();
+  const active = Object.values(data?.strategies || {}).filter(run => run?.active).length;
+  const openPositions = [...bookModeRows(books.positions, "live"), ...bookModeRows(books.positions, "paper")]
+    .filter(row => Number(row.quantity) !== 0).length;
+  const items: { route: Route; label: string; icon: React.ReactNode; count?: number }[] = [
+    { route: "overview", label: "Overview", icon: <IconGrid /> },
+    { route: "strategies", label: "Strategies", icon: <IconBolt />, count: active || undefined },
+    { route: "books", label: "Trading books", icon: <IconBook />, count: openPositions || undefined },
+    { route: "backtest", label: "Backtest", icon: <IconHistory /> },
+  ];
+  return (
+    <aside className="sidebar">
+      <div className="brand">
+        <span className="brand-mark">S</span>
+        <div><strong>Shiv Algo</strong><small>EMA trading console</small></div>
+      </div>
+      <nav className="nav" aria-label="Main">
+        {items.map(item => (
+          <a key={item.route} href={`#/${item.route}`} className={route === item.route ? "active" : ""}
+            aria-current={route === item.route ? "page" : undefined} title={collapsed ? item.label : undefined}>
+            {item.icon}
+            <span className="label">{item.label}</span>
+            {item.count ? <span className="nav-count" aria-label={`${item.count} active`}>{item.count}</span> : null}
+          </a>
+        ))}
+      </nav>
+      <div className="sidebar-foot">
+        <div className="engine" title="Strategy engine">
+          <span className={`dot ${active ? "good pulse" : ""}`} />
+          <div>
+            <strong>{active ? `${active} strateg${active === 1 ? "y" : "ies"} running` : "Engine idle"}</strong>
+            <small>Live monitoring enabled</small>
+          </div>
+        </div>
+        <button type="button" className="collapse-btn" onClick={onToggle} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
+          <IconChevronLeft style={{ transform: collapsed ? "rotate(180deg)" : undefined }} />
+          <span className="label">Collapse</span>
+        </button>
+      </div>
+    </aside>
+  );
+}

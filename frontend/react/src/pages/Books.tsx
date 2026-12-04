@@ -1,0 +1,351 @@
+import { useEffect, useMemo, useState } from "react";
+import { IconDownload, IconPlus, IconRefresh, IconSearch } from "../components/icons";
+import { Segmented, Spinner } from "../components/ui";
+import { api, downloadBlob, postJson } from "../lib/api";
+import {
+  BOOK_COLUMNS, TIME_COLUMNS, bookDateParts, bookModeRows, currentPnlRows, filterAndSort, orderRowKey, positionRowKey,
+  rowMode, stopOf, type BookSort, type BookTab,
+} from "../lib/books";
+import { tradeBookCsv } from "../lib/csv";
+import { dashboardUser } from "../lib/env";
+import { exchangeDay, marketNumber, pnlTone, signedMoney } from "../lib/format";
+import type { BookRow, Mode } from "../lib/types";
+import { useStore } from "../state/store";
+
+const TAB_LABELS: Record<BookTab, string> = { positions: "Positions", orders: "Order book", trades: "Trade book", pnl: "P&L" };
+const TABLE_LABELS: Record<BookTab, string> = { positions: "Net positions", orders: "Order book", trades: "Trade book", pnl: "P&L by instrument" };
+
+function TimeCell({ value }: { value: unknown }) {
+  const parts = bookDateParts(value);
+  if (!parts) return <span className="muted">—</span>;
+  return <time className="cell-time" dateTime={parts.iso}><span>{parts.date}</span><small>{parts.time}</small></time>;
+}
+
+function TradeCsv() {
+  const { data, books, bookMode } = useStore();
+  const retention = data?.tradeCsv || {};
+  const max = retention.maxDate || exchangeDay();
+  const min = retention.minDate || "";
+  const [day, setDay] = useState(max);
+  const [message, setMessage] = useState<{ text: string; tone: "error" | "success" } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const download = async () => {
+    const runDay = day || exchangeDay();
+    if (min && runDay < min) return setMessage({ text: "It stores only one month of data.", tone: "error" });
+    if (max && runDay > max) return setMessage({ text: "Future trade CSV is not available.", tone: "error" });
+    setMessage(null);
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/trades/download?kind=${bookMode}&runDay=${encodeURIComponent(runDay)}`, {
+        credentials: "same-origin", headers: { "X-Dashboard-User": dashboardUser() },
+      });
+      if (response.status === 401 || (response.redirected && new URL(response.url).pathname === "/login")) {
+        location.href = "/login";
+        return;
+      }
+      if (!response.ok) {
+        if (response.status === 404) {
+          const csv = tradeBookCsv(bookModeRows(books.trades, bookMode), runDay);
+          if (csv) {
+            const filename = `shiv_${bookMode}_trades_${runDay}.csv`;
+            downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), filename);
+            return setMessage({ text: `Downloaded ${filename}`, tone: "success" });
+          }
+        }
+        let payload: { error?: string } = {};
+        try { payload = await response.json(); } catch { /* not JSON */ }
+        throw new Error(payload.error || "CSV download failed");
+      }
+      const blob = await response.blob();
+      const match = (response.headers.get("Content-Disposition") || "").match(/filename="?([^"]+)"?/i);
+      const filename = match?.[1] || `shiv_${bookMode}_${runDay}.csv`;
+      downloadBlob(blob, filename);
+      setMessage({ text: `Downloaded ${filename}`, tone: "success" });
+    } catch (error) {
+      setMessage({ text: (error as Error).message, tone: "error" });
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="right" style={{ gap: 8 }}>
+      <label className="sr-only" htmlFor="tradeCsvDate">Trade CSV date</label>
+      <input id="tradeCsvDate" className="input" type="date" style={{ width: 150, height: 34 }} value={day} min={min || undefined} max={max}
+        onChange={event => { setDay(event.target.value); setMessage(null); }} />
+      <button type="button" className="btn sm" onClick={download} disabled={busy} title={`Download ${bookMode} trades as CSV`}>
+        {busy ? <Spinner /> : <IconDownload size={15} />}CSV
+      </button>
+      {message && <span className={message.tone === "error" ? "negative" : "positive"} role={message.tone === "error" ? "alert" : "status"} style={{ fontSize: 12 }}>{message.text}</span>}
+    </div>
+  );
+}
+
+export function BooksPage() {
+  const { books, booksLoaded, booksError, bookMode, setBookMode, bookTab, setBookTab, loadBooks, openDialog, confirm, toast } = useStore();
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<BookSort | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [exiting, setExiting] = useState<Set<string>>(new Set());
+  const [cancelling, setCancelling] = useState<Set<string>>(new Set());
+
+  useEffect(() => setSort(null), [bookTab]);
+
+  const isPnl = bookTab === "pnl";
+  const isPositions = bookTab === "positions";
+  const hasDetails = isPositions || bookTab === "orders";
+  const columns = BOOK_COLUMNS[bookTab];
+  const allRows = useMemo(() => bookModeRows(isPnl ? currentPnlRows(books) : books[bookTab as "positions" | "orders" | "trades"], bookMode), [books, bookTab, bookMode, isPnl]);
+  const rows = useMemo(() => filterAndSort(allRows, query, sort, bookTab), [allRows, query, sort, bookTab]);
+  const modeLabel = bookMode === "paper" ? "Paper" : "Live";
+  const filtered = Boolean(query.trim());
+
+  const refresh = async () => {
+    setRefreshing(true);
+    try { await loadBooks(); } finally { setRefreshing(false); }
+  };
+
+  const toggleSort = (key: string) => {
+    setSort(current => current?.key === key ? { key, direction: current.direction === "asc" ? "desc" : "asc" } : { key, direction: "desc" });
+  };
+
+  const detailKey = (row: BookRow) => (isPositions ? positionRowKey(row) : orderRowKey(row));
+  const openDetails = (row: BookRow) => openDialog({ kind: "bookDetails", tab: isPositions ? "positions" : "orders", key: detailKey(row) });
+
+  const exitPosition = async (row: BookRow) => {
+    const key = positionRowKey(row);
+    if (!row.exitable || exiting.has(key)) return;
+    const side = Number(row.quantity) > 0 ? "SELL" : "BUY";
+    const ok = await confirm({
+      title: `Exit ${row.tradingsymbol}?`,
+      message: `Exit ${Math.abs(Number(row.quantity))} units of ${row.tradingsymbol}? A ${side} MARKET order will be submitted.`,
+      confirmLabel: `${side} at market`, danger: rowMode(row) === "live",
+    });
+    if (!ok) return;
+    setExiting(current => new Set(current).add(key));
+    try {
+      const result = await postJson("/api/net-positions/exit", {
+        mode: rowMode(row), brokerId: row.broker_id, tradingsymbol: row.tradingsymbol, exchange: row.exchange,
+        product: row.product, tradeId: row.trade_id || "", positionOrigin: row.position_origin || "broker",
+      });
+      toast(result.message || `Exit submitted for ${row.tradingsymbol}.`, "success");
+      await loadBooks();
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setExiting(current => { const next = new Set(current); next.delete(key); return next; });
+    }
+  };
+
+  const cancelOrder = async (row: BookRow) => {
+    const key = orderRowKey(row);
+    if (!row.cancellable || cancelling.has(key)) return;
+    const mode = rowMode(row);
+    const ok = await confirm({
+      title: "Cancel order?",
+      message: `Cancel ${mode.toUpperCase()} ${row.transaction_type} order for ${row.quantity} units of ${row.tradingsymbol}?`,
+      lines: [`Order ${row.order_id}`], confirmLabel: "Cancel order", danger: true,
+    });
+    if (!ok) return;
+    setCancelling(current => new Set(current).add(key));
+    try {
+      const result = await api(`/api/manual-orders/${encodeURIComponent(String(row.order_id))}`, {
+        method: "DELETE", body: JSON.stringify({ mode, brokerId: row.broker_id }),
+      });
+      if (result.ok === false) throw new Error(result.error || result.message || "Cancellation rejected");
+      toast(result.message || `Order ${row.order_id} cancellation submitted.`, "success");
+      await loadBooks();
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setCancelling(current => { const next = new Set(current); next.delete(key); return next; });
+    }
+  };
+
+  const cell = (row: BookRow, key: string) => {
+    if (TIME_COLUMNS.has(key)) return <td key={key}><TimeCell value={row[key]} /></td>;
+    if (key === "tradingsymbol") {
+      return (
+        <td key={key}>
+          <div className="cell-sym">
+            {hasDetails
+              ? <button type="button" aria-haspopup="dialog" aria-label={`View ${isPositions ? "position" : "order"} details for ${row.tradingsymbol}`}
+                  onClick={event => { event.stopPropagation(); openDetails(row); }}>{row.tradingsymbol || "—"}</button>
+              : <span style={{ fontWeight: 600 }}>{row.tradingsymbol || "—"}</span>}
+            <small>{row.exchange || ""}{isPnl ? ` · ${row.source || "Zerodha Live"}${row.broker_id ? ` #${row.broker_id}` : ""}` : ""}</small>
+          </div>
+        </td>
+      );
+    }
+    if (key === "product") return <td key={key}><span className="badge">{row.product || "—"}</span></td>;
+    if (key === "transaction_type") {
+      const side = String(row.transaction_type || "");
+      return <td key={key}>{side ? <span className={`badge ${side === "BUY" ? "buy" : "sell"}`}>{side}</span> : "—"}</td>;
+    }
+    if (key === "status") {
+      const status = String(row.status || "");
+      const tone = /COMPLETE/.test(status) ? "good" : /REJECT|CANCEL/.test(status) ? "bad" : /OPEN|PENDING|TRIGGER/.test(status) ? "warn" : "";
+      return <td key={key}>{status ? <span className={`badge ${tone}`}>{status}</span> : "—"}</td>;
+    }
+    if (key === "stoploss") {
+      const stop = stopOf(row);
+      const basis = row.stoploss_basis || (Number(row.trigger_price) > 0 ? "Order trigger" : "");
+      if (!(Number(stop) > 0)) return <td key={key} className="numeric muted">—</td>;
+      return (
+        <td key={key} className="numeric cell-sl" title={basis}>
+          {marketNumber(stop)}
+          {row.protection ? <small className={row.protection.status === "Failed" ? "negative" : ""}>{row.protection.status} · {row.protection.quantity || 0} units</small> : null}
+        </td>
+      );
+    }
+    if (key === "actions") {
+      const busy = cancelling.has(orderRowKey(row));
+      return (
+        <td key={key} onClick={event => event.stopPropagation()}>
+          <div className="cell-actions" style={{ justifyContent: "flex-start" }}>
+            {row.modifiable && <button type="button" className="btn sm" disabled={busy} onClick={() => openDialog({ kind: "manualOrder", row })}>Modify</button>}
+            {row.cancellable && <button type="button" className="btn sm danger-ghost" disabled={busy} onClick={() => cancelOrder(row)}>{busy ? <Spinner /> : null}Cancel</button>}
+            {!row.modifiable && !row.cancellable && <span className="muted">—</span>}
+          </div>
+        </td>
+      );
+    }
+    if (key === "position_actions") {
+      const busy = exiting.has(positionRowKey(row));
+      return (
+        <td key={key} onClick={event => event.stopPropagation()}>
+          {row.exitable
+            ? <button type="button" className="btn sm danger-ghost" disabled={busy} onClick={() => exitPosition(row)}>{busy ? <><Spinner />Exiting…</> : "Exit"}</button>
+            : <span className="muted">—</span>}
+        </td>
+      );
+    }
+    if (["pnl", "realized", "unrealized", "total"].includes(key)) return <td key={key} className={`numeric ${pnlTone(row[key])}`}>{signedMoney(row[key])}</td>;
+    if (["average_price", "last_price", "price"].includes(key)) {
+      const value = row[key];
+      return <td key={key} className="numeric">{value == null || (key === "price" && Number(value) <= 0) ? "—" : marketNumber(value)}</td>;
+    }
+    if (key === "quantity") return <td key={key} className={`numeric ${Number(row.quantity) < 0 ? "negative" : ""}`}>{Number(row.quantity || 0).toLocaleString("en-IN")}</td>;
+    const value = row[key];
+    return <td key={key}>{value == null || value === "" ? "—" : String(value)}</td>;
+  };
+
+  // P&L totals: the account totals stay authoritative unless a search filter is active.
+  const pnlTotals = useMemo(() => {
+    const totals = rows.reduce<{ realized: number; unrealized: number }>((sum, row) => ({ realized: sum.realized + Number(row.realized || 0), unrealized: sum.unrealized + Number(row.unrealized || 0) }), { realized: 0, unrealized: 0 });
+    if (!filtered) {
+      totals.realized = Number((bookMode === "paper" ? books.paperRealizedPnl : books.liveRealizedPnl) || 0);
+      totals.unrealized = Number((bookMode === "paper" ? books.paperUnrealizedPnl : books.liveUnrealizedPnl) || 0);
+    }
+    return { ...totals, total: totals.realized + totals.unrealized };
+  }, [rows, filtered, bookMode, books]);
+
+  const positionsTotal = rows.reduce((sum, row) => sum + Number(row.pnl || 0), 0);
+  const positionCount = bookModeRows(books.positions, bookMode).length;
+  const emptyText = !booksLoaded ? booksError || "Connect a broker to view your books."
+    : filtered ? "No instruments match your filters."
+    : `No ${modeLabel.toLowerCase()} ${isPnl ? "P&L activity today" : bookTab} available.`;
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <p className="eyebrow">Account activity</p>
+          <h1>Trading books</h1>
+          <p>{booksError || (booksLoaded ? `${modeLabel} account · ${isPnl ? "Today's P&L" : "Positions, orders and fills"}` : "Connect a broker to load account activity")}</p>
+        </div>
+        <div className="actions">
+          <button type="button" className="btn primary" onClick={() => openDialog({ kind: "manualOrder", row: null })}><IconPlus size={16} />Manual order</button>
+        </div>
+      </div>
+
+      <section className="card" aria-label="Books">
+        <div className="toolbar">
+          <div className="left">
+            <Segmented<Mode> label="Book mode" className="mode" value={bookMode} onChange={setBookMode}
+              options={[{ value: "live", label: "Live" }, { value: "paper", label: "Paper" }]} />
+            <div className="search">
+              <IconSearch size={15} />
+              <input className="input" type="search" placeholder="Search instrument or exchange" aria-label="Search books" value={query} onChange={event => setQuery(event.target.value)} />
+            </div>
+          </div>
+          <div className="left">
+            <TradeCsv />
+            <button type="button" className="btn sm ghost icon" onClick={refresh} disabled={refreshing} aria-label="Refresh books" title="Refresh books">
+              {refreshing ? <Spinner /> : <IconRefresh size={16} />}
+            </button>
+          </div>
+        </div>
+
+        <div className="tabs" role="tablist" aria-label="Book">
+          {(Object.keys(TAB_LABELS) as BookTab[]).map(tab => (
+            <button key={tab} type="button" role="tab" id={`${tab}Tab`} aria-selected={bookTab === tab} aria-controls="bookView" onClick={() => setBookTab(tab)}>
+              {TAB_LABELS[tab]}{tab === "positions" ? <span className="nav-count">{positionCount}</span> : null}
+            </button>
+          ))}
+        </div>
+
+        {isPnl && (
+          <div className="pnl-cards" style={{ paddingTop: 14 }}>
+            {(["realized", "unrealized", "total"] as const).map(key => (
+              <div key={key} className="card">
+                <span>{{ realized: "Realized", unrealized: "Unrealized", total: "Total" }[key]}</span>
+                <strong className={booksLoaded ? pnlTone(pnlTotals[key]) : "muted"}>{booksLoaded ? signedMoney(pnlTotals[key]) : "—"}</strong>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div id="bookView" role="tabpanel" aria-labelledby={`${bookTab}Tab`} className="table-wrap" style={{ maxHeight: "calc(100vh - 300px)", minHeight: 220 }}>
+          <table className="data" aria-label={TABLE_LABELS[bookTab]}>
+            <thead>
+              <tr>
+                {columns.map(column => {
+                  if (column.key === "actions" || column.key === "position_actions") return <th key={column.key}><span className="sr-only">Actions</span></th>;
+                  const active = sort?.key === column.key;
+                  return (
+                    <th key={column.key} className={column.numeric ? "numeric" : undefined} aria-sort={active ? (sort!.direction === "asc" ? "ascending" : "descending") : "none"}>
+                      <button type="button" onClick={() => toggleSort(column.key)}>
+                        {column.label}<span aria-hidden="true" style={{ opacity: active ? 1 : 0.35 }}>{active ? (sort!.direction === "asc" ? "↑" : "↓") : "↕"}</span>
+                      </button>
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length ? rows.map(row => {
+                const key = hasDetails ? detailKey(row) : `${row.trade_id || ""}|${row.tradingsymbol}|${row.fill_timestamp || ""}|${row.source || ""}|${row.broker_id || ""}`;
+                return (
+                  <tr key={key} className={`${hasDetails ? "clickable" : ""}${isPositions && Number(row.quantity) === 0 ? " closed" : ""}`}
+                    onClick={hasDetails ? event => { if (!(event.target as HTMLElement).closest("button, a, input, select, label")) openDetails(row); } : undefined}>
+                    {columns.map(column => cell(row, column.key))}
+                  </tr>
+                );
+              }) : (
+                <tr><td colSpan={columns.length}><div className="empty"><strong>{emptyText}</strong></div></td></tr>
+              )}
+            </tbody>
+            {booksLoaded && isPositions && (
+              <tfoot>
+                <tr>
+                  <td colSpan={7}>{filtered ? "Filtered positions" : "Positions"} P&amp;L</td>
+                  <td className={`numeric ${pnlTone(positionsTotal)}`}>{signedMoney(positionsTotal)}</td>
+                  <td />
+                </tr>
+              </tfoot>
+            )}
+            {booksLoaded && isPnl && (
+              <tfoot>
+                <tr>
+                  <td colSpan={2}>{filtered ? "Filtered" : modeLabel} P&amp;L</td>
+                  {(["realized", "unrealized", "total"] as const).map(key => <td key={key} className={`numeric ${pnlTone(pnlTotals[key])}`}>{signedMoney(pnlTotals[key])}</td>)}
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+        {isPnl && <p className="foot-note">{filtered ? "Showing totals for matching instruments. " : ""}Today's realized P&amp;L plus open-position P&amp;L against entry cost. Before brokerage, taxes and other charges.</p>}
+      </section>
+    </>
+  );
+}

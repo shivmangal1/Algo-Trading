@@ -1,26 +1,50 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Shiv Algo · Login</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;600&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css', v='24') }}">
+  <meta name="color-scheme" content="dark light">
+  <title>Sign in · Shiv Algo</title>
+  <script>try{var t=localStorage.getItem("shiv-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+  <style>
+    :root { color-scheme: dark; --page: #0b0b0b; --surface: #151618; --surface-2: #1c1d20; --line: rgba(255,255,255,.09); --line-strong: rgba(255,255,255,.16);
+      --ink: #efefef; --ink-2: #b4b4b4; --ink-3: #8a8a8a; --accent: #338ced; --accent-soft: rgba(51,140,237,.16); --bad: #f06a6b; --bad-soft: rgba(220,60,61,.16); }
+    :root[data-theme="light"] { color-scheme: light; --page: #f4f5f7; --surface: #fff; --surface-2: #f7f8fa; --line: rgba(11,11,11,.09); --line-strong: rgba(11,11,11,.16);
+      --ink: #191919; --ink-2: #4a4a4a; --ink-3: #666; --accent: #257de0; --accent-soft: rgba(37,125,224,.1); --bad: #c22f30; --bad-soft: rgba(220,60,61,.09); }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--page); color: var(--ink);
+      font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased;
+      background-image: radial-gradient(circle at 20% 0%, var(--accent-soft), transparent 45%), radial-gradient(circle at 100% 100%, rgba(106,76,226,.12), transparent 40%); }
+    main { width: min(400px, 100%); padding: 32px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 64px rgba(0,0,0,.35); }
+    .mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg, var(--accent), #6a4ce2); color: #fff; font-weight: 800; font-size: 18px; }
+    .eyebrow { margin: 20px 0 4px; color: var(--ink-3); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -.02em; }
+    .sub { margin: 4px 0 24px; color: var(--ink-3); }
+    form { display: flex; flex-direction: column; gap: 14px; }
+    label { display: flex; flex-direction: column; gap: 6px; color: var(--ink-2); font-size: 12px; font-weight: 600; }
+    input { height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); color: var(--ink); font: inherit; font-size: 14px; outline: none; }
+    input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    button { height: 42px; margin-top: 6px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+    button:hover { filter: brightness(.92); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .error { padding: 10px 12px; border-radius: 8px; background: var(--bad-soft); color: var(--bad); font-size: 13px; }
+    .foot { margin: 20px 0 0; color: var(--ink-3); font-size: 12px; text-align: center; }
+  </style>
 </head>
-<body class="login-page">
-  <main class="login-card">
-    <div class="brand-mark">D</div>
+<body>
+  <main>
+    <div class="mark" aria-hidden="true">S</div>
     <p class="eyebrow">Rook Capital</p>
     <h1>Shiv Algo</h1>
-    <p class="subtle">Secure trading operations dashboard</p>
-    <form method="post" class="stack">
+    <p class="sub">Secure trading operations dashboard</p>
+    <form method="post">
       <label>Username<input name="username" value="admin" autocomplete="username" required autofocus></label>
       <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-      {% if error %}<div class="alert danger">{{ error }}</div>{% endif %}
-      <button class="button primary" type="submit">Sign in</button>
+      {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+      <button type="submit">Sign in</button>
     </form>
+    <p class="foot">Sessions are private to this browser. Sign out when you are done.</p>
   </main>
 </body>
 </html>

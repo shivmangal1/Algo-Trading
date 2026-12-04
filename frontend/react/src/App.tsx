@@ -1,0 +1,72 @@
+import { useEffect, useState } from "react";
+import { Sidebar } from "./components/Sidebar";
+import { Topbar } from "./components/Topbar";
+import { BookDetails } from "./dialogs/BookDetails";
+import { BrokerDialog } from "./dialogs/BrokerDialog";
+import { ManualOrder } from "./dialogs/ManualOrder";
+import { StoplossDialog } from "./dialogs/StoplossDialog";
+import { StrategyDialog } from "./dialogs/StrategyDialog";
+import { BacktestPage } from "./pages/Backtest";
+import { BooksPage } from "./pages/Books";
+import { OverviewPage } from "./pages/Overview";
+import { StrategiesPage } from "./pages/Strategies";
+import { useStore } from "./state/store";
+
+export type Route = "overview" | "strategies" | "books" | "backtest";
+const ROUTES: Route[] = ["overview", "strategies", "books", "backtest"];
+
+function currentRoute(): Route {
+  const name = location.hash.replace(/^#\/?/, "") as Route;
+  return ROUTES.includes(name) ? name : "overview";
+}
+
+export function navigate(route: Route) {
+  location.hash = `/${route}`;
+}
+
+export function App() {
+  const [route, setRoute] = useState<Route>(currentRoute);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("shiv-sidebar") === "collapsed");
+  const { dialog } = useStore();
+
+  useEffect(() => {
+    const onHash = () => {
+      setRoute(currentRoute());
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    const titles: Record<Route, string> = { overview: "Overview", strategies: "Strategies", books: "Trading books", backtest: "Backtest" };
+    document.title = `${titles[route]} · Shiv Algo`;
+  }, [route]);
+
+  const toggle = () => {
+    setCollapsed(value => {
+      localStorage.setItem("shiv-sidebar", value ? "expanded" : "collapsed");
+      return !value;
+    });
+  };
+
+  return (
+    <div className={`shell${collapsed ? " collapsed" : ""}`}>
+      <Sidebar route={route} collapsed={collapsed} onToggle={toggle} />
+      <div className="main">
+        <Topbar />
+        <main className="content" id="main">
+          {route === "overview" && <OverviewPage />}
+          {route === "strategies" && <StrategiesPage />}
+          {route === "books" && <BooksPage />}
+          {route === "backtest" && <BacktestPage />}
+        </main>
+      </div>
+      {dialog?.kind === "manualOrder" && <ManualOrder row={dialog.row} />}
+      {dialog?.kind === "strategy" && <StrategyDialog strategyKey={dialog.key} scope={dialog.scope} />}
+      {dialog?.kind === "broker" && <BrokerDialog initialBroker={dialog.broker} />}
+      {dialog?.kind === "bookDetails" && <BookDetails tab={dialog.tab} rowKey={dialog.key} />}
+      {dialog?.kind === "stoploss" && <StoplossDialog row={dialog.row} />}
+    </div>
+  );
+}
