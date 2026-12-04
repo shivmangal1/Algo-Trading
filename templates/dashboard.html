@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shiv Algo Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;600&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css', v='50') }}">
+</head>
+<body>
+  <div class="app-layout">
+  <aside class="sidebar">
+    <div class="sidebar-brand"><span class="brand-mark small">S</span><div><strong>SHIV OPS</strong><small>EMA 50 CONSOLE</small></div></div>
+    <nav class="sidebar-nav" aria-label="Dashboard navigation">
+      <a class="active" href="#overview" title="Overview"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span><span class="nav-label">Overview</span></a>
+      <a href="#strategies" title="Strategy"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-12M15 3h6v6"/><path d="M3 3v18h18"/></svg></span><span class="nav-label">Strategy</span></a>
+      <button id="sidebarBacktest" class="sidebar-nav-action" type="button" title="Open backtesting" aria-haspopup="dialog" aria-controls="backtestModal" aria-expanded="false"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2.6 7M3 4v7h7"/><path d="M12 7v5l3 2"/></svg></span><span class="nav-label">Backtest</span></button>
+      <a href="#console" title="Live console"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></span><span class="nav-label">Live console</span></a>
+      <a href="#books" title="Trading books"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-4M8 3v18M12 8h5M12 12h5M12 16h5"/></svg></span><span class="nav-label">Trading books</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="sidebar-pulse"></span>
+      <div><strong>ENGINE ONLINE</strong><small>Live monitoring enabled</small></div>
+    </div>
+  </aside>
+  <div class="workspace">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark small">S</span><div><strong>Shiv Algo</strong><small>Trading operations</small></div></div>
+    <div class="top-actions">
+      <span class="account-name">{{ username }}</span>
+      <span id="marketClock" class="clock"></span>
+      <div class="broker-switcher">
+        <button id="brokerMenuButton" class="button broker-button" type="button"><span class="broker-button-dot"></span><span id="brokerButtonText">Add Broker</span><svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        <div id="brokerMenu" class="broker-menu hidden"></div>
+      </div>
+      <div class="broker-switcher order-broker-switcher">
+        <button id="orderBrokerButton" class="button broker-button order-broker-button" type="button"><span class="broker-button-dot"></span><span>Connect Order Broker</span><svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        <div id="orderBrokerMenu" class="broker-menu order-broker-menu hidden">
+          <button class="add-broker-menu" type="button" data-open="brokerModal" data-broker-type="kotak">+ Connect Kotak Neo</button>
+        </div>
+      </div>
+      <form method="post" action="/logout"><button class="button ghost">Logout</button></form>
+    </div>
+  </header>
+
+  <main id="overview" class="shell">
+    <section class="hero-row">
+      <div><p class="eyebrow">Control center</p><h1>Strategy Dashboard</h1><p class="subtle">Broker health, strategy controls and live account activity.</p></div>
+      <button id="emergencyButton" class="button emergency">Emergency Exit All</button>
+    </section>
+    <div id="notice"></div>
+
+    <section class="metrics">
+      <article><span>Broker</span><strong id="brokerMetric">Not connected</strong><small id="brokerDetail">Add Zerodha account</small></article>
+      <article><span>Active strategy</span><strong id="activeMetric">0</strong><small>Shiv EMA 50</small></article>
+      <article><span>Today's P&amp;L</span><strong id="pnlMetric">₹0.00</strong><small id="pnlDetail">Live: Closed ₹0.00 · Open ₹0.00 | Paper: Closed ₹0.00 · Open ₹0.00</small></article>
+      <article class="market-metric">
+        <div class="market-metric-heading"><span>Market telemetry</span></div>
+        <p class="metric-instrument" id="ltpLabel">Selected instrument</p>
+        <strong id="ltpValue">--</strong>
+        <div class="metric-status"><b id="ltpStatus">Disconnected</b><span id="ltpTime">No ticks yet</span></div>
+      </article>
+      <article class="market-metric ema-metric">
+        <div class="market-metric-heading"><span>Signal baseline</span></div>
+        <p class="metric-instrument" id="emaLabel">Live EMA 50</p>
+        <strong id="emaValue">--</strong>
+        <div class="metric-status"><b id="emaPosition">Waiting for EMA baseline</b><span id="emaDistance">Start the strategy to initialize EMA 50</span></div>
+      </article>
+      <article><span>Orders today</span><strong id="ordersMetric">0</strong><small>All order statuses</small></article>
+      <article><span>Stop Loss</span><strong id="stopLossMetric">--</strong><small id="stopLossDetail">No open position</small></article>
+    </section>
+
+    <section id="strategies">
+      <div class="section-heading"><div><p class="eyebrow">Automation</p><h2>Strategy circuits</h2></div><span class="live-dot">Live monitoring</span></div>
+      <div class="strategy-grid operations-grid">
+        {% set item = indexes['NIFTY50'] %}
+        <article class="strategy-card segment-card fno-card" data-key="NIFTY50" data-scope="FNO" aria-labelledby="fno-panel-title">
+          <div class="card-accent"></div>
+          <p class="card-kicker">Derivatives desk</p>
+          <div class="strategy-head"><div><span class="index-icon">F</span><div><h3 id="fno-panel-title">F&amp;O Strategy</h3><small class="script-exchange">{{ item.exchange }} options</small></div></div><span class="status idle">Inactive</span></div>
+          <div class="strategy-copy"><strong class="strategy-summary">Ready to configure</strong><span class="strategy-detail">Choose an index, strike and timeframe to start.</span></div>
+          <div class="strategy-info"><div><span>Trading mode</span><strong class="mode">Paper</strong></div><div><span>Risk setup</span><strong class="risk">Not set</strong></div></div>
+          <div class="card-actions"><button class="button primary start" data-scope="FNO">Configure &amp; Start</button><button type="button" class="button secondary backtest">Backtest</button><button class="button exit" disabled>Exit</button><button class="button danger stop" disabled>Stop</button></div>
+        </article>
+
+        <article class="strategy-card segment-card equity-card" data-key="EQUITY" data-scope="EQUITY" aria-labelledby="equity-panel-title">
+          <div class="card-accent"></div>
+          <p class="card-kicker">Cash market desk</p>
+          <div class="strategy-head"><div><span class="index-icon">E</span><div><h3 id="equity-panel-title">Equity Strategy</h3><small class="script-exchange">NSE / BSE equities</small></div></div><span class="status idle">Inactive</span></div>
+          <div class="strategy-copy"><strong class="strategy-summary">Ready to configure</strong><span class="strategy-detail">Upload a symbol list and choose your execution settings.</span></div>
+          <div class="strategy-info"><div><span>Trading mode</span><strong class="mode">Paper</strong></div><div><span>Risk setup</span><strong class="risk">Not set</strong></div></div>
+          <div class="card-actions"><button class="button primary start" data-scope="EQUITY">Configure &amp; Start</button><button type="button" class="button secondary backtest">Backtest</button><button class="button exit" disabled>Exit</button><button class="button danger stop" disabled>Stop</button></div>
+        </article>
+        <article class="manual-order-card">
+          <div class="card-accent"></div>
+          <p class="card-kicker">Direct execution</p>
+          <div class="strategy-head"><div><span class="index-icon">M</span><div><h3>Manual Order</h3><small>Paper or live execution</small></div></div><span class="status ready">Ready</span></div>
+          <div class="strategy-copy"><strong>Place an order ticket</strong><span>Submit market, limit, SL or SL-M orders directly to a connected broker.</span></div>
+          <div class="strategy-info"><div><span>Order modes</span><strong>Paper / Live</strong></div><div><span>Products</span><strong>CNC / MIS / NRML</strong></div></div>
+          <div class="card-actions"><button type="button" class="button primary manual-order-trigger">New Manual Order</button></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="console" class="panel console-panel">
+      <div class="section-heading">
+        <div><p class="eyebrow">Live engine</p><h2>Strategy Console</h2></div>
+        <div class="console-tabs">{% for key, item in indexes.items() %}<button class="console-tab {% if loop.first %}active{% endif %}" data-key="{{ key }}">{{ item.label }}</button>{% endfor %}</div>
+      </div>
+      <pre id="strategyConsole" class="strategy-console">No strategy activity yet.</pre>
+    </section>
+
+    <section id="books" class="panel book-panel">
+      <div class="book-heading">
+        <div><h2>Trading Books</h2><p id="bookContext" class="subtle">Live account activity</p></div>
+        <div class="book-primary-actions">
+          <div class="book-mode-toggle" role="group" aria-label="Trading mode"><button type="button" class="book-mode active" data-mode="live" aria-pressed="true">Live</button><button type="button" class="book-mode" data-mode="paper" aria-pressed="false">Paper</button></div>
+          <button id="manualOrderButton" type="button" class="button primary manual-order-trigger">Manual Order</button>
+        </div>
+      </div>
+      <div class="book-navigation">
+        <div class="tabs" role="tablist" aria-label="Trading books">
+          <button id="positionsTab" class="tab active" role="tab" aria-selected="true" aria-controls="bookView" data-tab="positions">Net Positions <span id="positionCount" class="tab-count">0</span></button>
+          <button id="ordersTab" class="tab" role="tab" aria-selected="false" aria-controls="bookView" tabindex="-1" data-tab="orders">Order Book</button>
+          <button id="tradesTab" class="tab" role="tab" aria-selected="false" aria-controls="bookView" tabindex="-1" data-tab="trades">Trade Book</button>
+          <button id="pnlTab" class="tab" role="tab" aria-selected="false" aria-controls="bookView" tabindex="-1" data-tab="pnl">P&amp;L</button>
+        </div>
+        <div class="book-tools">
+          <label class="book-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="bookSearch" type="search" placeholder="Search instruments" aria-label="Search instruments"></label>
+          <button id="refreshBooks" class="book-tool refresh-books" type="button" title="Refresh trade books" aria-label="Refresh trade books"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0 2 5.3"/><path d="M20 4v7h-7"/></svg></button>
+          <details class="book-export"><summary class="book-tool">Export <svg class="book-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="book-export-menu"><label>Trade date<input id="tradeCsvDate" type="date"></label><button id="downloadTrades" type="button" class="button secondary">Download trade CSV</button><small id="tradeCsvMessage" role="status"></small></div></details>
+        </div>
+      </div>
+      <div id="bookView" role="tabpanel" aria-labelledby="positionsTab">
+        <div id="bookPnlSummary" class="book-pnl-summary hidden">
+          <article><span>Realized P&amp;L</span><strong id="bookRealized">—</strong><small>Closed trades today</small></article>
+          <article><span>Unrealized P&amp;L</span><strong id="bookUnrealized">—</strong><small>Open positions at latest prices</small></article>
+          <article><span>Total P&amp;L</span><strong id="bookTotal">—</strong><small>Realized + unrealized</small></article>
+        </div>
+        <div class="table-wrap book-table-wrap"><table class="book-table" aria-label="Net positions"><thead id="bookHead"></thead><tbody id="bookBody"></tbody><tfoot id="bookFoot"></tfoot></table></div>
+        <p id="bookPnlNote" class="book-note hidden">Today's realized P&amp;L plus open-position P&amp;L against entry cost. Before brokerage, taxes and other charges.</p>
+      </div>
+    </section>
+  </main>
+  </div>
+  </div>
+
+  <div id="positionInfoModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="positionInfoTitle">
+    <div class="modal book-details-modal">
+      <div class="book-details-header"><div><p id="bookDetailsType" class="eyebrow">Position details</p><h2 id="positionInfoTitle">Instrument details</h2><div id="bookDetailsBadges" class="book-details-badges"></div></div><button type="button" class="icon-button" data-close aria-label="Close details">×</button></div>
+      <div id="positionInfoContent" class="book-details-body"></div>
+      <div class="book-details-footer"><span>Times shown in IST · UTC+05:30</span><button type="button" class="button secondary" data-close>Close</button></div>
+    </div>
+  </div>
+
+  <div id="brokerModal" class="modal-backdrop hidden">
+    <form id="brokerForm" class="modal">
+      <div class="modal-head"><div><p class="eyebrow">New connection</p><h2 id="brokerModalTitle">Add Broker</h2></div><button type="button" class="icon-button" data-close>×</button></div>
+      <p id="brokerFormHelp" class="subtle">Credentials are encrypted before being stored.</p>
+      <div id="brokerFormError" class="form-error hidden" role="alert"></div>
+      <div class="form-grid">
+        <label>Broker<select name="broker"><option value="zerodha">Zerodha</option><option value="kotak">Kotak Neo</option></select></label>
+        <label>Profile name<input name="name" placeholder="Main account" required></label>
+        <label class="broker-field zerodha-field">API key<input name="apiKey" autocomplete="off"></label>
+        <label class="broker-field zerodha-field">Secret key<input name="secretKey" type="password" autocomplete="new-password"></label>
+        <label class="broker-field kotak-field">Consumer Key<input name="consumerKey" type="password" autocomplete="new-password"></label>
+        <label class="broker-field kotak-field">UCC<input name="ucc" autocomplete="off"></label>
+        <label class="broker-field kotak-field">Mobile Number<input name="mobileNumber" inputmode="tel" autocomplete="tel"></label>
+        <label class="broker-field kotak-field">MPIN<input name="mpin" type="password" inputmode="numeric" autocomplete="new-password"></label>
+        <label class="broker-field kotak-field wide">TOTP Secret<input name="totpSecret" type="password" autocomplete="new-password"></label>
+        <label class="broker-field kotak-field wide">API base URL<input name="baseUrl" autocomplete="url"></label>
+      </div>
+      <div class="modal-actions"><button type="button" class="button secondary" data-close>Cancel</button><button type="submit" class="button primary">Save Broker</button></div>
+    </form>
+  </div>
+
+  <div id="manualOrderModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="manualOrderTitle">
+    <form id="manualOrderForm" class="modal manual-order-modal">
+      <div class="modal-head"><div><p class="eyebrow">Order ticket</p><h2 id="manualOrderTitle">Manual Order</h2></div><button type="button" class="icon-button" data-close aria-label="Close order ticket">×</button></div>
+      <p class="subtle" id="manualOrderHelp"></p>
+      <div id="manualOrderError" class="form-error hidden" role="alert"></div>
+      <div class="form-grid">
+        <label>Trading mode<select name="mode"><option value="paper">Paper</option><option value="live">Live</option></select></label>
+        <label>Broker account<select name="brokerId" required></select></label>
+        <label>Exchange<select name="exchange"><option value="NSE">NSE</option><option value="BSE">BSE</option><option value="NFO">NFO</option><option value="BFO">BFO</option></select></label>
+        <label>Instrument category<select name="instrumentCategory"><option value="INDEX">Indices</option><option value="EQ">Equities</option><option value="FUT">Futures</option><option value="OPTIONS">Options</option></select></label>
+        <label id="manualInstrumentExpiryField" class="hidden">Expiry<select name="instrumentExpiry" disabled><option value="">All expiries</option></select></label>
+        <div class="manual-symbol-field"><label for="manualSymbolInput">Trading symbol</label><input id="manualSymbolInput" name="tradingsymbol" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="manualSymbolOptions" aria-describedby="manualSymbolHelp" placeholder="Search symbol or company name" autocomplete="off" autocapitalize="characters" required><div id="manualSymbolOptions" class="manual-symbol-options hidden" role="listbox" aria-label="Matching instruments"></div><small id="manualSymbolHelp">Select an exchange, then search by symbol or company name.</small></div>
+        <input type="hidden" name="optionUnderlying">
+        <div id="manualOptionChainField" class="hidden manual-option-chain-field"><span>Option chain</span><button id="manualOptionChainButton" type="button" class="button secondary" aria-haspopup="dialog">Open option chain</button><small>Select the underlying, then choose a CE/PE Buy or Sell contract.</small></div>
+        <label id="manualTransactionField">Buy / Sell<select name="transaction_type"><option value="BUY">Buy</option><option value="SELL">Sell</option></select></label>
+        <label>Quantity (units)<input name="quantity" type="number" min="1" step="1" value="1" required></label>
+        <label>Product<select name="product"><option value="CNC">CNC · Delivery</option><option value="MIS">MIS · Intraday</option><option value="NRML">NRML · Carry forward</option></select></label>
+        <label>Order type<select name="order_type"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select></label>
+        <label id="manualLimitField" class="hidden">Limit price (₹)<input name="price" type="number" min="0.01" step="0.01" inputmode="decimal" disabled></label>
+      </div>
+      <button id="manualOrderAdd" type="button" class="button secondary manual-order-add">Add order</button>
+      <section id="manualSelectedOrders" class="manual-selected-orders" aria-label="Selected orders"></section>
+      <p class="order-ticket-note" id="manualOrderTypeHelp"></p>
+      <div class="modal-actions"><button type="button" class="button secondary" data-close>Cancel</button><button type="submit" id="manualOrderSubmit" class="button primary">Place Order</button></div>
+    </form>
+  </div>
+
+  <div id="manualOptionChainModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="manualOptionChainTitle">
+    <section class="modal sold-strike-modal manual-option-chain-modal">
+      <div class="modal-head"><div><p class="eyebrow">Manual order option chain</p><h2 id="manualOptionChainTitle">Select option contract</h2></div><button type="button" class="icon-button" data-close aria-label="Close option chain">×</button></div>
+      <p id="manualOptionChainMeta" class="subtle">Choose a contract and action.</p>
+      <label class="manual-option-chain-field">Expiry<select id="manualOptionChainExpiry" disabled aria-label="Option chain expiry"><option value="">Loading expiries…</option></select><small>Next 10 available expiries</small></label>
+      <div id="manualOptionChain" class="sold-strike-chain" role="group" aria-label="Manual order option chain"></div>
+      <div class="modal-actions"><span id="manualOptionSelection" class="strike-selection-status">No contract selected</span><button type="button" class="button secondary" data-close>Cancel</button><button id="manualOptionApply" type="button" class="button primary" disabled>Use contract</button></div>
+    </section>
+  </div>
+
+  <div id="manualStoplossModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="manualStoplossTitle">
+    <form id="manualStoplossForm" class="modal">
+      <div class="modal-head"><div><p class="eyebrow">Manual order protection</p><h2 id="manualStoplossTitle">Stop-loss</h2></div><button type="button" class="icon-button" data-close aria-label="Close stop-loss settings">×</button></div>
+      <p id="manualStoplossSymbol" class="subtle"></p>
+      <div id="manualStoplossError" class="form-error hidden" role="alert"></div>
+      <div class="form-grid">
+        <label>Trigger price (₹)<input name="stoploss_price" type="number" min="0.01" step="0.01" required></label>
+        <label>Exit limit price (₹)<input name="stoploss_limit_price" type="number" min="0.01" step="0.01" placeholder="Same as trigger"></label>
+      </div>
+      <p class="order-ticket-note">DAY stop-limit exit. Fills only at the exit limit or better. Protection starts after the entry fills.</p>
+      <div class="modal-actions"><button id="manualStoplossCancel" type="button" class="button danger">Cancel stop-loss</button><button type="submit" class="button primary">Save stop-loss</button></div>
+    </form>
+  </div>
+
+  <div id="strategyModal" class="modal-backdrop hidden">
+    <form id="strategyForm" class="modal large">
+      <div class="modal-head"><div><p class="eyebrow">Strategy settings</p><h2 id="strategyTitle">Start Strategy</h2></div><button type="button" class="icon-button" data-close>×</button></div>
+      <input type="hidden" name="strategyKey">
+      <div class="segment-tabs" role="tablist" aria-label="Trading segment settings">
+        <button type="button" class="segment-tab active" data-scope="FNO">F&amp;O</button>
+        <button type="button" class="segment-tab" data-scope="EQUITY">Equity</button>
+      </div>
+      <input type="hidden" name="scope" value="FNO">
+      <input type="hidden" name="strategyType" value="sell">
+      <div class="form-grid three">
+        <label class="fno-setting">Index instrument<select name="selectedScript">{% for key, item in scripts.items() %}<option value="{{ key }}">{{ item.label }} — {{ item.exchange }}</option>{% endfor %}</select></label>
+        <label>Timeframe<select name="timeframe">{% for tf in [1, 2, 3, 5, 10, 15, 30, 45, 60] %}<option value="{{ tf }}" {% if tf == 5 %}selected{% endif %}>{{ tf }} minute{% if tf != 1 %}s{% endif %}</option>{% endfor %}<option value="1440">Day</option></select></label>
+        <label>EMA length<input name="emaLength" type="number" min="2" max="500" step="1" value="50" required></label>
+        <label><span id="quantityLabel">Default lot size</span><input name="quantity" type="number" min="1" step="1" value="1" required></label>
+        <label>Product<select name="product"><option value="NRML">NRML · Carry forward</option><option value="MIS">MIS · Intraday</option><option value="CNC">CNC · Delivery</option></select></label>
+        <label>Strategy start time<input name="startTime" type="time" value="09:15" required></label>
+        <label>Entry cut-off time<input name="entryCutoffTime" type="time" value="15:00" required></label>
+        <label>Trading mode<select name="mode"><option value="paper">Paper</option><option value="live">Live</option></select></label>
+        <label class="fno-setting">Sold option strike
+          <button id="sellOptionPicker" type="button" class="strike-picker-trigger" aria-haspopup="dialog" aria-controls="soldStrikeModal">Select sold strike</button>
+          <select name="sellOptionSelection" class="sr-only" tabindex="-1" aria-hidden="true"></select>
+          <input type="hidden" name="strikeSelection" value="ATM">
+          <input type="hidden" name="strikePrice">
+          <input type="hidden" name="expiry">
+          <input type="hidden" name="soldOptionType" value="CE">
+          <input type="hidden" name="soldOptionAction" value="SELL">
+        </label>
+        <label class="fno-setting">Buy hedging strike (%)<input name="hedgePremiumPercent" type="number" min="0.01" max="100" step="0.01" value="10" required><small id="hedgePremiumHelp">Target premium: 10% of the sold call/put premium.</small></label>
+        <label class="fno-setting">Hedge budget after futures exit (%)<input name="stoplossHedgePremiumPercent" type="number" min="0.01" max="100" step="0.01" value="40" required><small>Combined cost of the new hedges, as a percentage of the new ATM call + put premiums.</small></label>
+        <div class="fno-setting amount-stop-setting">
+          <div class="amount-stop-heading"><label for="stopLossAmount">Fixed amount stop loss</label><button id="stopLossAmountToggle" type="button" class="amount-stop-toggle" aria-label="Enable fixed amount stop loss" aria-pressed="false" aria-controls="stopLossAmount"></button></div>
+          <input name="stopLossAmountEnabled" type="hidden" value="false">
+          <input id="stopLossAmount" name="stopLossAmount" type="number" min="0.01" step="0.01" placeholder="Futures price points" aria-describedby="stopLossAmountHelp" disabled>
+          <small id="stopLossAmountHelp">Uses the sold option premium as the futures stop distance.</small>
+        </div>
+      </div>
+      <p class="fno-setting order-ticket-note" id="strikeSelectionHelp">Strike prices are loaded from the selected index's live option chain.</p>
+      <div id="equityBehavior" class="behavior-note hidden">
+        <strong>How Equity mode works</strong>
+        <p>Each CSV symbol is monitored separately. The strategy buys the equity using the selected CNC or MIS product when price crosses above its selected EMA after the start time. It exits when price crosses below the EMA. It takes no short equity entries and allows one new entry per symbol per trading day.</p>
+      </div>
+      <div class="instrument-import">
+        <div class="instrument-import-head"><div><strong>Symbols CSV</strong><small id="instrumentCsvHelp">Optional — leave blank to use the selected index above.</small></div><label class="button secondary file-button">Upload CSV<input id="instrumentCsvFile" type="file" accept=".csv,text/csv"></label></div>
+        <textarea id="instrumentCsv" name="instrumentCsv" rows="6" placeholder="symbol,lots,product,expiry&#10;NIFTY,1,NRML,&#10;BANKNIFTY,1,NRML,"></textarea>
+        <div id="instrumentCsvError" class="form-error hidden"></div>
+        <div id="instrumentPreview" class="instrument-preview"></div>
+      </div>
+      <div class="modal-actions"><button type="button" class="button secondary" data-close>Cancel</button><button class="button primary">Save &amp; Start Strategy</button></div>
+    </form>
+  </div>
+  <div id="soldStrikeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="soldStrikeTitle">
+    <section class="modal sold-strike-modal">
+      <div class="modal-head">
+        <div><p class="eyebrow">Live option chain</p><h2 id="soldStrikeTitle">Select sold option strike</h2></div>
+        <button type="button" class="icon-button" data-close aria-label="Close sold strike picker">×</button>
+      </div>
+      <div class="form-grid"><label>Option expiry date<select id="soldStrikeExpiry" disabled><option value="">Loading expiries…</option></select></label></div>
+      <p id="soldStrikeQuoteStatus" class="subtle" role="status">Loading live prices…</p>
+      <p id="soldStrikeMeta" class="subtle">Select one strike. The strategy will trade CE or PE at this strike based on its signal direction.</p>
+      <div id="soldStrikeChain" class="sold-strike-chain" role="group" aria-label="Available option strikes"></div>
+      <div class="modal-actions">
+        <span id="soldStrikeSelection" class="strike-selection-status">No strike selected</span>
+        <button type="button" class="button secondary" data-close>Cancel</button>
+        <button id="soldStrikeApply" type="button" class="button primary" disabled>Use sold strike</button>
+      </div>
+    </section>
+  </div>
+  <div id="backtestModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="backtestTitle">
+    <form id="backtestForm" class="modal large">
+      <div class="modal-head"><div><p class="eyebrow">Historical simulation</p><h2 id="backtestTitle">Backtest EMA Strategy</h2></div><button type="button" class="icon-button" data-close>×</button></div>
+      <input type="hidden" name="scope" value="FNO">
+      <div class="segment-tabs" role="tablist" aria-label="Backtest trading segment">
+        <button type="button" role="tab" class="segment-tab backtest-segment-tab active" data-scope="FNO" aria-selected="true">F&amp;O</button>
+        <button type="button" role="tab" class="segment-tab backtest-segment-tab" data-scope="EQUITY" aria-selected="false">Equity</button>
+      </div>
+      <div class="form-grid three">
+        <label class="backtest-fno">Index instrument<select name="selectedScript">{% for key, item in scripts.items() %}<option value="{{ key }}">{{ item.label }} — {{ item.exchange }}</option>{% endfor %}</select></label>
+        <label class="backtest-equity hidden">Exchange<select name="exchange"><option value="NSE">NSE</option><option value="BSE">BSE</option></select></label>
+        <label class="backtest-equity hidden">Trading symbol<input name="symbol" placeholder="RELIANCE" autocapitalize="characters"></label>
+        <label>From<input name="startDate" type="date" required></label>
+        <label>To<input name="endDate" type="date" required></label>
+        <label>Timeframe<select name="timeframe">{% for tf in [1, 2, 3, 5, 10, 15, 30, 45, 60] %}<option value="{{ tf }}" {% if tf == 5 %}selected{% endif %}>{{ tf }} minute{% if tf != 1 %}s{% endif %}</option>{% endfor %}<option value="1440">Day</option></select></label>
+        <label>EMA length<input name="emaLength" type="number" min="2" max="500" value="50" required></label>
+        <label>Stop-loss (%)<input name="stopLossPercent" type="number" min="0.01" max="100" step="0.01" value="2" required></label>
+        <label><span id="backtestQuantityLabel">Lots (proxy multiplier)</span><input name="quantity" type="number" min="1" step="1" value="1" required></label>
+        <label>Strategy start time<input name="startTime" type="time" value="09:15" required></label>
+        <label>Entry cut-off time<input name="entryCutoffTime" type="time" value="15:00" required></label>
+      </div>
+      <p id="backtestHelp" class="order-ticket-note">F&amp;O is simulated as a directional underlying-price proxy. Historical option premium, futures basis, brokerage, taxes, spread and slippage are excluded.</p>
+      <div id="backtestError" class="form-error hidden" role="alert"></div>
+      <section id="backtestResults" class="backtest-results hidden" aria-live="polite">
+        <div class="backtest-metrics">
+          <article><span>Trades</span><strong data-result="trades">0</strong></article>
+          <article><span>Win rate</span><strong data-result="winRate">0%</strong></article>
+          <article><span>Net points</span><strong data-result="netPoints">0</strong></article>
+          <article><span>Proxy P&amp;L</span><strong data-result="netPnl">₹0.00</strong></article>
+          <article><span>Max drawdown</span><strong data-result="maxDrawdown">₹0.00</strong></article>
+        </div>
+        <p id="backtestNote" class="order-ticket-note"></p>
+        <div class="backtest-table-wrap"><table><thead><tr><th>Entry</th><th>Exit</th><th>Side</th><th>Entry price</th><th>Exit price</th><th>Reason</th><th>Points</th><th>P&amp;L</th></tr></thead><tbody id="backtestTrades"></tbody></table></div>
+      </section>
+      <div class="modal-actions"><button type="button" class="button secondary" data-close>Close</button><button id="runBacktest" class="button primary">Run Backtest</button></div>
+    </form>
+  </div>
+  <script>window.DASHBOARD_USER = {{ username|tojson }}; window.INDEXES = {{ indexes|tojson }}; window.SCRIPTS = {{ scripts|tojson }}; window.MAX_EQUITY_INSTRUMENTS = {{ max_equity_instruments|tojson }};</script>
+  <script src="{{ url_for('static', filename='dashboard.js', v='107') }}"></script>
+</body>
+</html>

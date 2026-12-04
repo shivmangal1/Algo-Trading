@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shiv Algo · Login</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;600&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css', v='24') }}">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="brand-mark">D</div>
+    <p class="eyebrow">Rook Capital</p>
+    <h1>Shiv Algo</h1>
+    <p class="subtle">Secure trading operations dashboard</p>
+    <form method="post" class="stack">
+      <label>Username<input name="username" value="admin" autocomplete="username" required autofocus></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      {% if error %}<div class="alert danger">{{ error }}</div>{% endif %}
+      <button class="button primary" type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>
