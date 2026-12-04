@@ -24,13 +24,16 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-# Support both ``python -m dashboard_backend.app`` and the convenient direct
-# invocation ``python dashboard_backend/app.py``. In the latter case Python
-# otherwise places only ``dashboard_backend/`` on sys.path, so root modules
-# such as ``indian_time`` cannot be imported.
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+# Layout: <project>/backend/dashboard_backend/app.py, <project>/frontend/,
+# and runtime data (instance/, cache/, trades/, .env) at <project>/.
+# Support ``python run.py``, ``python -m dashboard_backend.app`` (from
+# backend/) and ``python app.py``: put backend/ on sys.path so modules such
+# as ``indian_time`` can always be imported.
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = BACKEND_DIR.parent
+FRONTEND_DIR = PROJECT_ROOT / "frontend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
 from cryptography.fernet import Fernet
 from flask import Flask, jsonify, redirect, render_template, request, send_file, session, url_for
@@ -80,8 +83,8 @@ MARKET_FEED_INTERNAL_TOKEN = hmac.new(
 
 app = Flask(
     __name__,
-    template_folder=str(ROOT_DIR / "templates"),
-    static_folder=str(ROOT_DIR / "static"),
+    template_folder=str(FRONTEND_DIR / "templates"),
+    static_folder=str(FRONTEND_DIR / "static"),
 )
 app.config.update(
     SECRET_KEY=APP_SECRET,
@@ -1327,7 +1330,7 @@ class StrategyProcess:
         label = str(instrument.get("symbol") or instrument.get("underlying") or "Instrument")
         try:
             child = subprocess.Popen(
-                [sys.executable, str(ROOT_DIR / "strategy_runner.py")],
+                [sys.executable, str(BACKEND_DIR / "strategy_runner.py")],
                 cwd=str(ROOT_DIR),
                 env=self._environment(instrument, instrument_count=instrument_count),
                 stdout=subprocess.PIPE,

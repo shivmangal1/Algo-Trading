@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import sys
+from pathlib import Path
 
 from dotenv import load_dotenv
 
-from broker.instrument_master import refresh_master
+# Make backend/ importable when run as ``python backend/scripts/download_broker_masters.py``.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from broker.instrument_master import refresh_master  # noqa: E402
 
 
 def main() -> int:

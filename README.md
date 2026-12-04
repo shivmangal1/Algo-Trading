@@ -10,7 +10,7 @@ The frontend is plain HTML/JavaScript served by Flask, so no Node.js build is ne
 
 ## 1. What the project does
 
-### The default strategy: EMA-50 crossover (`strategies/shiva_ema50/logic.py`)
+### The default strategy: EMA-50 crossover (`backend/strategies/shiva_ema50/logic.py`)
 
 - **Signal.** On startup the strategy loads about 500 completed candles so its EMA-50 matches the broker's chart. After that, every live tick replaces the close of the candle still forming, and the EMA is recalculated. A move from below the EMA to above it is `CROSS_ABOVE`; the opposite move is `CROSS_BELOW`. Signals fire within the candle, not only at the close. Supported timeframes: 1, 2, 3, 5, 10, 15, 30, 45, 60 minutes, or daily.
 - **Entry limits.** At most one entry per trading day, and only before the configured entry cutoff time.
@@ -21,9 +21,9 @@ The frontend is plain HTML/JavaScript served by Flask, so no Node.js build is ne
 - **EQUITY mode.** Long only. It buys on `CROSS_ABOVE`, and exits on `CROSS_BELOW`, on a percentage stop, or when the previous candle closed below the EMA.
 - **State and logs.** Every trade event goes to a dated CSV in `trades/`. Strategy state is saved every second, so a restart resumes open positions.
 
-`strategy_runner.py` loads `strategies/<TRADING_STRATEGY_FOLDER>/logic.py` (default `shiva_ema50`) and calls its `main()`. To add a strategy, add a new folder with a `logic.py` that defines `main()`.
+`backend/strategy_runner.py` loads `backend/strategies/<TRADING_STRATEGY_FOLDER>/logic.py` (default `shiva_ema50`) and calls its `main()`. To add a strategy, add a new folder with a `logic.py` that defines `main()`.
 
-### The dashboard (`dashboard_backend/app.py`)
+### The dashboard (`backend/dashboard_backend/app.py`)
 
 - Login for two separate accounts, `admin` and `admin2`. Each has its own database, keys, and trade files.
 - Add Zerodha or Kotak broker profiles. Credentials are stored encrypted. You can check session health and re-initialize.
@@ -33,26 +33,38 @@ The frontend is plain HTML/JavaScript served by Flask, so no Node.js build is ne
 - Exit a single position, exit all positions for a strategy, or use the emergency exit.
 - Run backtests from the UI and download trade CSVs.
 
-### Code layout
+### Project structure
 
-| Path                                         | Purpose                                                                                          |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `dashboard_backend/`                         | Flask app, broker profiles, strategy process management, P&L, manual trading, account isolation. |
-| `templates/`, `static/`                      | Dashboard HTML and JavaScript.                                                                   |
-| `strategies/shiva_ema50/logic.py`            | EMA-50 crossover strategy (default).                                                             |
-| `strategy_runner.py`                         | Loads and runs the selected strategy folder.                                                     |
-| `livedatafeed.py`                            | Zerodha binary WebSocket parser and the shared feed client used by strategy subprocesses.        |
-| `historicaldata.py`                          | Fetches Kite historical candles in chunks. Builds 2m and 45m candles aligned to 09:15.           |
-| `option_chain.py`, `unified_option_chain.py` | Instruments, quotes, and expiries. Fills missing IV and Greeks with Black-Scholes.               |
-| `order.py`                                   | Zerodha `OrderManger`: validation, duplicate protection, paper/live switch.                      |
-| `orderengine/kotak_order.py`                 | Kotak Neo order engine.                                                                          |
-| `broker/`                                    | Kotak authentication and instrument masters.                                                     |
-| `indicator/`                                 | EMA and daily traditional pivots.                                                                |
-| `backtest.py`                                | Historical simulator for the EMA crossover.                                                      |
-| `networking.py`                              | Optionally pins outbound broker traffic to a specific source IP.                                 |
-| `gen.py`                                     | Standalone Zerodha login helper that generates an access token.                                  |
-| `download_broker_masters.py`                 | Refreshes the Kotak instrument-master CSV.                                                       |
-| `test_*.py`                                  | Unit tests (`unittest`).                                                                         |
+```
+Algo-Trading/
+├── run.py                  ← start the dashboard:  python run.py
+├── backend/                ← all Python code
+│   ├── dashboard_backend/  Flask app: routes, brokers, strategy processes, P&L, manual trading, accounts
+│   ├── strategies/         one folder per strategy (shiva_ema50/logic.py is the default)
+│   ├── broker/             Kotak authentication and instrument masters
+│   ├── orderengine/        Kotak Neo order engine
+│   ├── indicator/          EMA and daily traditional pivots
+│   ├── livedatafeed.py     Zerodha WebSocket parser + shared feed client for strategy processes
+│   ├── historicaldata.py   Kite historical candles (builds 2m/45m candles aligned to 09:15)
+│   ├── option_chain.py     instruments, quotes, expiries (+ unified_option_chain.py: Black-Scholes Greeks)
+│   ├── order.py            Zerodha OrderManger: validation, duplicate protection, paper/live
+│   ├── backtest.py         historical simulator for the EMA crossover
+│   ├── networking.py       optional per-user outbound IP for broker traffic
+│   ├── indian_time.py      IST helpers
+│   ├── strategy_runner.py  loads and runs the selected strategy folder
+│   ├── scripts/            gen.py (Zerodha token helper), download_broker_masters.py
+│   └── tests/              Python unit tests (unittest)
+├── frontend/               ← everything the browser loads
+│   ├── templates/          dashboard.html, login.html (Jinja templates rendered by Flask)
+│   ├── static/             dashboard.js, styles.css
+│   └── tests/              test_dashboard_pickers.cjs (Node test for dashboard.js)
+├── data/                   reference CSVs (not read by the code)
+├── instance/  cache/  trades/   runtime data: database, keys, caches, trade CSVs (git-ignored)
+├── .env                    your settings and secrets (git-ignored)
+└── requirements.txt
+```
+
+The frontend is not a separate app: Flask serves `frontend/templates` and `frontend/static` itself, so there is still one process and nothing to build.
 
 ---
 
@@ -113,10 +125,10 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Next, create `.env` as described in section 4, then start the app:
+Next, create `.env` as described in section 4, then start the app from the project root:
 
 ```bash
-python -m dashboard_backend.app
+python run.py
 ```
 
 Open **http://127.0.0.1:5094/login** in your browser (your normal Windows browser works with WSL). Sign in as `admin` with the password from `.env`. Keep the terminal open while you use the dashboard.
@@ -126,10 +138,22 @@ Open **http://127.0.0.1:5094/login** in your browser (your normal Windows browse
 ```bash
 cd ~/projects/algo-trading
 source .venv/bin/activate
-python -m dashboard_backend.app
+python run.py
 ```
 
 Press **Ctrl+C** to stop it, and run `deactivate` to leave the virtual environment. Your database and settings persist in `instance/`. Reinstall dependencies only when `requirements.txt` changes.
+
+`python run.py` from the project root is the simplest way to start it. These also work: `python -m dashboard_backend.app` from inside `backend/`, and `python app.py` from inside `backend/dashboard_backend/`.
+
+**On native Windows (PowerShell)**, the same steps apply. Use the existing `venv` folder and activate it with `.\venv\Scripts\Activate.ps1` instead of `source .venv/bin/activate`:
+
+```powershell
+cd "C:\Shiv\new 2026\Algo-Trading"
+.\venv\Scripts\Activate.ps1
+python run.py
+```
+
+The dashboard, manual trading and backtests work on Windows. **Automated strategies need Linux or WSL**, because the strategy code uses Linux's `fcntl` module.
 
 ---
 
@@ -187,12 +211,12 @@ The dashboard launches strategy subprocesses itself, so you do not need to run `
 
 ```powershell
 # PowerShell
-$env:SHIV_DISABLE_BACKGROUND_TASKS = "1"; python -m dashboard_backend.app
+$env:SHIV_DISABLE_BACKGROUND_TASKS = "1"; python run.py
 ```
 
 ```bash
 # WSL / Linux
-SHIV_DISABLE_BACKGROUND_TASKS=1 python -m dashboard_backend.app
+SHIV_DISABLE_BACKGROUND_TASKS=1 python run.py
 ```
 
 In PowerShell, `$env:` values last until you close that terminal. Run `Remove-Item Env:SHIV_DISABLE_BACKGROUND_TASKS` to clear it.
@@ -217,12 +241,12 @@ The response contains `ok: true` and the server time.
 
 ```powershell
 # PowerShell
-$env:PORT = "5095"; python -m dashboard_backend.app
+$env:PORT = "5095"; python run.py
 ```
 
 ```bash
 # WSL / Linux
-PORT=5095 python -m dashboard_backend.app
+PORT=5095 python run.py
 ```
 
 Then open `http://127.0.0.1:5095/login`. Remember to update the Zerodha redirect URL to match.
@@ -234,13 +258,20 @@ Then open `http://127.0.0.1:5095/login`. Remember to update the Zerodha redirect
 Run the unit tests from the project root with the virtual environment active. The commands are the same in PowerShell and WSL. On native Windows, tests that load the strategy module fail with the `fcntl` error, so run the full suite in WSL.
 
 ```bash
-python -m unittest discover -p "test_*.py"
+python -m unittest discover -s backend/tests -t backend
 ```
 
 Run a single file, for example the strategy tests:
 
 ```bash
-python -m unittest test_shiva_ema50_strategy
+cd backend
+python -m unittest tests.test_shiva_ema50_strategy
+```
+
+Frontend test (requires [Node.js](https://nodejs.org/) 18 or newer):
+
+```bash
+node --test frontend/tests/test_dashboard_pickers.cjs
 ```
 
 **Backtests** run from the dashboard. They are approximate:
@@ -258,13 +289,14 @@ Gunicorn does not run on Windows. For a long-running Windows setup, use the comm
 
 ```bash
 source .venv/bin/activate
-PORT=5094 gunicorn --workers 1 --threads 8 --bind 127.0.0.1:5094 --timeout 180 \
+PORT=5094 gunicorn --chdir backend --workers 1 --threads 8 --bind 127.0.0.1:5094 --timeout 180 \
   --access-logfile - --error-logfile - dashboard_backend.app:app
 ```
 
 | Argument                | Why                                                                                                                                                                   |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PORT=5094`             | Keeps strategy subprocesses pointed at the same port Gunicorn listens on.                                                                                             |
+| `--chdir backend`       | The Python package lives in `backend/`. Data paths are resolved from the code's location, so `instance/`, `cache/` and `trades/` stay at the project root.            |
 | `--workers 1`           | **Required.** Strategy processes, the market feed, and background workers live in memory. More than one worker would duplicate them and could place duplicate orders. |
 | `--threads 8`           | Handles concurrent requests within the single worker.                                                                                                                 |
 | `--bind 127.0.0.1:5094` | Listens locally only. Put a reverse proxy such as Nginx with TLS in front. If you change the port, change `PORT` too.                                                 |
@@ -295,7 +327,7 @@ The app creates its SQLite tables, encryption key, and session secret automatica
 ## 9. Refreshing the instrument master
 
 ```bash
-python download_broker_masters.py kotak
+python backend/scripts/download_broker_masters.py kotak
 ```
 
 This downloads the Kotak instrument-master CSV into `cache/broker_masters/` and prints the saved path. A normal dashboard start also schedules a daily refresh.
@@ -306,8 +338,8 @@ This downloads the Kotak instrument-master CSV into `cache/broker_masters/` and 
 
 | Problem                                  | What to check                                                                                                                                                       |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ModuleNotFoundError: fcntl` when starting a strategy | Strategies need Linux. Run the app in WSL (section 3B).                                                                                                |
-| `ModuleNotFoundError` (any other module) | Activate the environment (`venv` on Windows, `.venv` in WSL), run `pip install -r requirements.txt`, and launch from the project root with `python -m dashboard_backend.app`, not `python app.py`. |
+| `ModuleNotFoundError: fcntl` when starting a strategy | Strategies need Linux. Run the app in WSL (section 3).                                                                                                |
+| `ModuleNotFoundError` (any other module) | Activate the environment (`venv` on Windows, `.venv` in WSL), run `pip install -r requirements.txt`, and launch from the project root with `python run.py`. |
 | `Activate.ps1 cannot be loaded … running scripts is disabled` | Run `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` once.                                                       |
 | `python` opens the Microsoft Store or is not found | Install Python from python.org with "Add python.exe to PATH" ticked, or turn off the `python.exe` App execution alias in Windows Settings.   |
 | Market hours or entry cutoff look wrong on Windows | Set the Windows time zone to **(UTC+05:30) Chennai, Kolkata, Mumbai, New Delhi**.                                                          |

@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-ROOT_DIR = Path(__file__).resolve().parents[1]
+ROOT_DIR = Path(__file__).resolve().parents[2]  # project root (backend/broker/ -> root)
 MASTER_DIR = ROOT_DIR / "cache" / "broker_masters"
 EXCHANGE_TZ = ZoneInfo(os.getenv("SHIV_EXCHANGE_TIMEZONE", "Asia/Kolkata"))
 CANONICAL_FIELDS = (

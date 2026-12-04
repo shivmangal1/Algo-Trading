@@ -28,9 +28,10 @@ except ImportError:
 
 def load_env_file() -> None:
     """Load `.env` values so this file works when run directly."""
+    project_root = Path(__file__).resolve().parents[1]  # backend/ -> project root
     env_paths = [
-        Path(__file__).resolve().parents[2] / ".env",
-        Path(__file__).resolve().parent / ".env",
+        project_root.parent / ".env",
+        project_root / ".env",
     ]
     for env_path in env_paths:
         if not env_path.exists():
@@ -89,7 +90,7 @@ class ZerodhaOptionChainClient:
         self.root_url = (root_url or os.getenv("ZERODHA_ROOT_URL") or self.ROOT_URL).rstrip("/")
         self.instruments_url = instruments_url or os.getenv("ZERODHA_INSTRUMENTS_URL") or f"{self.root_url}/instruments"
         self.timeout = timeout
-        self.cache_dir = cache_dir or (Path(__file__).resolve().parent / "cache")
+        self.cache_dir = cache_dir or (Path(__file__).resolve().parents[1] / "cache")
         self.cache_ttl = timedelta(hours=cache_ttl_hours)
         self.local_instruments_csv_path = (
             local_instruments_csv_path or os.getenv("ZERODHA_INSTRUMENTS_CSV_PATH")

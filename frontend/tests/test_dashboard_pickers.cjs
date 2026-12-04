@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
-const source = fs.readFileSync(`${__dirname}/static/dashboard.js`, 'utf8');
+const source = fs.readFileSync(`${__dirname}/../static/dashboard.js`, 'utf8');
 
 test('fixed amount stop toggle enables validation and stays disabled for equity', () => {
   const form = {
@@ -735,7 +735,7 @@ test('enabled futures stop-loss requires a trigger and can be disabled per order
 });
 
 test('manual order form only offers stop-loss controls on selected orders', () => {
-  const template = fs.readFileSync('templates/dashboard.html', 'utf8');
+  const template = fs.readFileSync(`${__dirname}/../templates/dashboard.html`, 'utf8');
   const orderForm = template.split('<form id="manualOrderForm"')[1].split('</form>')[0];
   assert.doesNotMatch(orderForm, /name="stoploss_(enabled|price|limit_price)"/);
   assert.match(template, /id="manualStoplossForm"/);

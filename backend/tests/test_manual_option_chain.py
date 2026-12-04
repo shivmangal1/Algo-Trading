@@ -37,7 +37,7 @@ class ManualOptionChainTests(unittest.TestCase):
                 return {key: {"last_price": 25010 if key == "NSE:NIFTY 50" else 100} for key in instruments}
 
         # Load only the routes: importing the app starts production background services.
-        tree = ast.parse(Path("dashboard_backend/app.py").read_text())
+        tree = ast.parse((Path(__file__).resolve().parents[1] / "dashboard_backend" / "app.py").read_text())
         routes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                   and node.name in {"manual_option_chain", "strategy_expiries", "strategy_strikes"}]
         app = Flask(__name__)

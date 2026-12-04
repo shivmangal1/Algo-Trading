@@ -36,7 +36,7 @@ class ZerodhaLoginTests(unittest.TestCase):
                          login_redirect=login_redirect, callback_broker_id=callback_broker_id,
                          clear_login_cookie=clear_login_cookie, datetime=datetime, _encrypt=lambda token: 'encrypted:' + token,
                          broker_health_lock=threading.Lock(), broker_health={}, _restart_strategies_for_refreshed_broker=Mock())
-        tree = ast.parse(Path('dashboard_backend/app.py').read_text())
+        tree = ast.parse((Path(__file__).resolve().parents[1] / 'dashboard_backend' / 'app.py').read_text())
         routes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                   and node.name in {'initialize_broker', 'broker_callback'}]
         exec(compile(ast.Module(body=routes, type_ignores=[]), 'auth_routes', 'exec'), namespace)

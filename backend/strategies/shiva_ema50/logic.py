@@ -855,7 +855,7 @@ def _build_equity_position(
 
 
 def _trade_csv_path() -> Path:
-    trades_dir = Path(os.getenv("SHIV_TRADES_DIR") or Path(__file__).resolve().parents[2] / "trades")
+    trades_dir = Path(os.getenv("SHIV_TRADES_DIR") or Path(__file__).resolve().parents[3] / "trades")
     return trades_dir / f"shiv_live_{date.today().isoformat()}.csv"
 
 
