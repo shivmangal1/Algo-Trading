@@ -9,12 +9,20 @@
           or latest avg true range(1) > 0.85 * latest avg true range(100) )
     and latest close > latest low + (latest high - latest low) * 0.4     (closed in the upper 60% of the day's range)
 
-The universe is every stock with futures on NFO (index futures are left out, as on Chartink).
+Two universes (segments), the same conditions:
+  * fno  - every stock with futures on NFO (index futures are left out, as on Chartink's "futures" scan);
+  * cash - every plain NSE equity and ETF, as Chartink's "cash" segment (no -BE/-SM/-SG... series).
 Each match is also given its Relative Strength (RS-123 vs Nifty 50) from relative_strength.py.
+
+Speed: one quote call per 500 stocks gives today's candle for the whole universe in a second, so the
+two conditions that only look at today's candle (up on the day, closed in the upper part of the range)
+are checked first, and daily history (one rate-limited request per stock) is fetched only for the rest.
+The full conditions are then evaluated on the candles exactly as before.
 
 Usage (from the project root, with the dashboard's Zerodha session initialized):
 
     python backend/indicator/fno_screener.py
+    python backend/indicator/fno_screener.py --segment cash      # every NSE cash stock
     python backend/indicator/fno_screener.py --show-all          # every stock, with the conditions it failed
 
 ATR is an EMA of the true range, as on Chartink. "avg true range(1)" is the latest true range.
@@ -43,6 +51,9 @@ HISTORY_CALENDAR_DAYS = 420         # about 285 sessions: enough for SMA 200, AT
 INDEX_FUTURES = {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "SENSEX", "BANKEX"}
 REQUEST_GAP_SECONDS = 0.35          # Zerodha allows about 3 historical requests a second
 NIFTY_50_TOKEN = 256265
+SEGMENTS = {"fno": "F&O stocks", "cash": "NSE cash stocks"}
+QUOTE_BATCH = 500                   # instruments per quote request
+PREFILTER_SLACK = 0.02              # the quick check is looser than the real one, so it never drops a match
 
 
 @dataclass
@@ -159,18 +170,69 @@ def scan(candles: Sequence[Candle]) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ Zerodha
 
-def fno_stocks(kite: Any) -> list[tuple[str, int, str]]:
-    """(symbol, NSE cash token, company name) for every stock with futures on NFO."""
-    names = {
+def fno_names(kite: Any) -> set[str]:
+    """Underlying symbols of every stock future on NFO."""
+    return {
         str(row.get("name") or "").upper()
         for row in kite.instruments("NFO")
         if str(row.get("instrument_type") or "").upper() == "FUT"
     } - INDEX_FUTURES
+
+
+def fno_stocks(kite: Any) -> list[tuple[str, int, str]]:
+    """(symbol, NSE cash token, company name) for every stock with futures on NFO."""
+    names = fno_names(kite)
     cash = {
         str(row.get("tradingsymbol") or "").upper(): (int(row["instrument_token"]), str(row.get("name") or ""))
         for row in kite.instruments("NSE")
     }
     return sorted((name, *cash[name]) for name in names if name in cash)
+
+
+def cash_stocks(kite: Any) -> list[tuple[str, int, str]]:
+    """(symbol, token, company name) for every plain NSE equity and ETF: Chartink's cash segment.
+
+    Left out: indices, and every special series written with a suffix (-BE trade-to-trade, -SM/-ST
+    SME, -SG/-GS/-TB government securities, -N0.. bonds, -GB gold bonds, ...).
+    """
+    rows = []
+    for row in kite.instruments("NSE"):
+        symbol = str(row.get("tradingsymbol") or "").upper()
+        if (str(row.get("segment") or "").upper() != "NSE" or str(row.get("instrument_type") or "").upper() != "EQ"
+                or not symbol or "-" in symbol or not row.get("instrument_token")):
+            continue
+        rows.append((symbol, int(row["instrument_token"]), str(row.get("name") or "")))
+    return sorted(rows)
+
+
+def passes_today(quote: dict[str, Any]) -> bool:
+    """Quick check on today's candle from a quote: up on the day and closed in the upper part of the range.
+
+    The quote carries the same numbers as the latest daily candle (last price = close, ohlc.close =
+    previous close), so this only drops stocks the full scan would fail. It is slightly looser than
+    the real conditions, and a stock with no usable quote is always kept for the full check.
+    """
+    ohlc = quote.get("ohlc") or {}
+    price = float(quote.get("last_price") or 0)
+    previous = float(ohlc.get("close") or 0)
+    high, low = float(ohlc.get("high") or 0), float(ohlc.get("low") or 0)
+    if price <= 0 or previous <= 0:
+        return True
+    if price < previous:
+        return False
+    if high > low and price < low + (high - low) * (RANGE_POSITION - PREFILTER_SLACK):
+        return False
+    return True
+
+
+def todays_candidates(kite: Any, universe: Sequence[tuple[str, int, str]]) -> list[tuple[str, int, str]]:
+    """The stocks of the universe whose latest quote passes `passes_today` (a few quote calls in all)."""
+    quotes: dict[str, Any] = {}
+    keys = [f"NSE:{symbol}" for symbol, _, _ in universe]
+    for start in range(0, len(keys), QUOTE_BATCH):
+        quotes.update(kite.quote(keys[start:start + QUOTE_BATCH]) or {})
+        clock.sleep(0.2)
+    return [item for item in universe if f"NSE:{item[0]}" not in quotes or passes_today(quotes[f"NSE:{item[0]}"])]
 
 
 def daily_candles(kite: Any, token: int) -> list[Candle]:
@@ -211,16 +273,27 @@ def latest_rs(candles: Sequence[Candle], benchmark: Sequence[tuple[datetime, flo
 
 def run_scan(
     kite: Any,
-    progress: Callable[[int, int], None] | None = None,
+    progress: Callable[..., None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    segment: str = "fno",
 ) -> dict[str, Any]:
-    """Scan every F&O stock. `progress(done, total)` is called as it goes; `should_stop()` ends it early."""
+    """Scan every stock of the segment ("fno" or "cash").
+
+    `progress(done, total, phase)` is called as it goes: phase "prices" while today's quotes are
+    checked, then "history" for each stock whose daily candles are fetched. `should_stop()` ends it early.
+    """
+    if segment not in SEGMENTS:
+        raise ValueError(f"Unknown segment {segment!r}")
+    universe = fno_stocks(kite) if segment == "fno" else cash_stocks(kite)
+    futures = {symbol for symbol, _, _ in universe} if segment == "fno" else fno_names(kite)
+    if progress:
+        progress(0, len(universe), "prices")
+    candidates = todays_candidates(kite, universe)
     nifty = daily_candles(kite, NIFTY_50_TOKEN)
     nifty_closes = [(c.day, c.close) for c in nifty]
-    universe = fno_stocks(kite)
     matches: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
-    for index, (symbol, instrument_token, company) in enumerate(universe, 1):
+    for index, (symbol, instrument_token, company) in enumerate(candidates, 1):
         if should_stop and should_stop():
             raise RuntimeError("Scan stopped")
         try:
@@ -231,7 +304,7 @@ def run_scan(
         finally:
             clock.sleep(REQUEST_GAP_SECONDS)
             if progress:
-                progress(index, len(universe))
+                progress(index, len(candidates), "history")
         result = scan(candles)
         if result["passed"]:
             rs = latest_rs(candles, nifty_closes)
@@ -239,13 +312,16 @@ def run_scan(
                 "symbol": symbol, "name": company, **result,
                 "rs": rs[RS_PERIOD], "rs51": rs[51], "rs21": rs[21],
                 "zone": zone(result["close"], result["ema50"], rs[21], rs[51], rs[RS_PERIOD]),
+                "fno": symbol in futures,
             })
         else:
             failures.append({"symbol": symbol, "failed": result["failed"]})
     matches.sort(key=lambda item: item["change_pct"], reverse=True)
     return {
+        "segment": segment,
         "session": nifty[-1].day.date().isoformat() if nifty else None,
         "universe": len(universe),
+        "checked": len(candidates),
         "conditions": CONDITIONS,
         "rsPeriod": RS_PERIOD,
         "matches": matches,
@@ -254,7 +330,8 @@ def run_scan(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Chartink-style momentum scan of F&O stocks, with RS-123.")
+    parser = argparse.ArgumentParser(description="Chartink-style momentum scan of F&O or NSE cash stocks, with RS-123.")
+    parser.add_argument("--segment", choices=sorted(SEGMENTS), default="fno", help="fno (default) or cash")
     parser.add_argument("--show-all", action="store_true", help="Also list stocks that failed, with the conditions they missed")
     args = parser.parse_args(argv)
 
@@ -264,16 +341,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     kite = KiteConnect(api_key=api_key)
     kite.set_access_token(token)
 
-    def report(done: int, total: int) -> None:
-        if done % 50 == 0 or done == total:
+    def report(done: int, total: int, phase: str = "history") -> None:
+        if phase == "prices":
+            print(f"  checking today's prices of {total} stocks…", flush=True)
+        elif done % 50 == 0 or done == total:
             print(f"  {done}/{total} scanned", flush=True)
 
-    print("Scanning F&O stocks on daily candles…", flush=True)
-    outcome = run_scan(kite, progress=report)
+    label = SEGMENTS[args.segment]
+    print(f"Scanning {label} on daily candles…", flush=True)
+    outcome = run_scan(kite, progress=report, segment=args.segment)
     matches = sorted(outcome["matches"], key=lambda item: item["rs"] if item["rs"] is not None else float("-inf"), reverse=True)
     failures = [(item["symbol"], item["failed"]) for item in outcome["failures"]]
-    print(f"\n{len(matches)} of {outcome['universe']} F&O stocks pass every condition on {outcome['session']} "
-          f"(sorted by RS-{RS_PERIOD} vs Nifty 50)\n")
+    print(f"\n{len(matches)} of {outcome['universe']} {label} pass every condition on {outcome['session']} "
+          f"({outcome['checked']} checked in full; sorted by RS-{RS_PERIOD} vs Nifty 50)\n")
     header = (f"{'#':>3}  {'Symbol':<14}{'Close':>11}{'Chg %':>8}{'SMA 50':>11}{'SMA 200':>11}"
               f"{'Turnover50 Cr':>15}{'TR/ATR20':>10}{'Range pos':>11}{'RS-123':>10}{'RS-51':>10}{'RS-21':>10}  Zone")
     print(header)

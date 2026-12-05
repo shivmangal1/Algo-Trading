@@ -1,18 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigate } from "../App";
-import { IconLink, IconPlay, IconSearch } from "../components/icons";
+import { IconCandles, IconDownload, IconLink, IconPlay, IconSearch, IconStop } from "../components/icons";
 import { Alert, Spinner } from "../components/ui";
 import { api, postJson } from "../lib/api";
 import { marketNumber } from "../lib/format";
 import {
-  DEFAULT_SORT, crore, indianInteger, nextSort, scanProgress, signedPercent, visibleMatches,
-  type ScanMatch, type ScanSortKey, type ScannerStatus, type Zone,
+  DEFAULT_SORT, SEGMENT_INFO, crore, durationText, indianInteger, matchesCsv, nextSort, scanProgress, secondsLeft, signedPercent, tradingViewUrl,
+  visibleMatches,
+  type ScanMatch, type ScanSegment, type ScanSortKey, type ScannerStatus, type Zone,
 } from "../lib/scanner";
 import { useStore } from "../state/store";
 
 interface Column { key: ScanSortKey; label: string; numeric?: boolean; title?: string }
 
 const POLL_MS = 1000;
+const SEGMENTS: ScanSegment[] = ["fno", "cash"];
+const SEGMENT_KEY = "shiv-scanner-segment";
+const SUPER_KEY = "shiv-scanner-super-only";
 
 function columns(rsPeriod: number): Column[] {
   return [
@@ -55,23 +59,48 @@ function formatTime(iso?: string | null) {
   return Number.isNaN(stamp.getTime()) ? "" : stamp.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
+/** "2026-12-04" -> "04 Dec". The tab already shows when the scan ran. */
+function formatSession(session?: string | null) {
+  if (!session) return "—";
+  const day = new Date(`${session}T00:00:00`);
+  return Number.isNaN(day.getTime()) ? session : day.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+}
+
 /** Open this stock's option chain on the Option chain page. */
 function openChain(match: ScanMatch) {
   localStorage.setItem("shiv-chain-underlying", JSON.stringify({ symbol: match.symbol, exchange: "NFO", label: match.symbol, kind: "stock" }));
   navigate("chain");
 }
 
+/** Old F&O results were saved before the flag existed: every stock on the F&O scan has futures. */
+const hasFno = (match: ScanMatch, segment: ScanSegment) => match.fno ?? segment === "fno";
+
+function initialSegment(): ScanSegment {
+  const linked = location.hash.split("/")[2];                    // #/scanner/cash
+  const saved = linked === "cash" || linked === "fno" ? linked : localStorage.getItem(SEGMENT_KEY);
+  return saved === "cash" ? "cash" : "fno";
+}
+
 export function ScannerPage() {
   const { brokerId, openDialog, toast } = useStore();
+  const [segment, setSegment] = useState<ScanSegment>(initialSegment);
   const [status, setStatus] = useState<ScannerStatus | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState(DEFAULT_SORT);
-  const [starting, setStarting] = useState(false);
+  const [fnoOnly, setFnoOnly] = useState(false);
+  const [superOnly, setSuperOnly] = useState(() => localStorage.getItem(SUPER_KEY) === "1");
+  const [busy, setBusy] = useState<"start" | "stop" | null>(null);
+  const [, tick] = useState(0);
+  const wasRunning = useRef<Partial<Record<ScanSegment, boolean>>>({});
+  const segmentRef = useRef(segment);
+  segmentRef.current = segment;
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    const asked = segmentRef.current;
     try {
-      const next = await api<ScannerStatus>("/api/scanner", { signal, cache: "no-store" });
+      const next = await api<ScannerStatus>(`/api/scanner?segment=${asked}`, { signal, cache: "no-store" });
+      if (asked !== segmentRef.current) return null;       // the tab changed while loading
       setStatus(next);
       setError("");
       return next;
@@ -81,42 +110,98 @@ export function ScannerPage() {
     }
   }, []);
 
+  const choose = (next: ScanSegment) => {
+    if (next === segment) return;
+    localStorage.setItem(SEGMENT_KEY, next);
+    history.replaceState(null, "", `#/scanner/${next}`);
+    segmentRef.current = next;
+    setSegment(next);
+    setStatus(null);
+    setQuery("");
+    setFnoOnly(false);
+  };
+
   const run = useCallback(async () => {
-    setStarting(true);
+    setBusy("start");
     try {
-      await postJson("/api/scanner/run", { brokerId });
+      await postJson("/api/scanner/run", { brokerId, segment });
       await load();
     } catch (failure) {
       toast((failure as Error).message, "error");
     } finally {
-      setStarting(false);
+      setBusy(null);
     }
-  }, [brokerId, load, toast]);
+  }, [brokerId, segment, load, toast]);
+
+  const stop = useCallback(async () => {
+    setBusy("stop");
+    try {
+      await postJson("/api/scanner/stop", { segment });
+      await load();
+    } catch (failure) {
+      toast((failure as Error).message, "error");
+    } finally {
+      setBusy(null);
+    }
+  }, [segment, load, toast]);
 
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [load, segment]);
 
-  // Poll while a scan runs; tell the user when it ends.
-  const running = Boolean(status?.running);
+  // Poll while any scan runs (the other tab's too, for its badge); tell the user when one ends.
+  const anyRunning = Boolean(status?.running || SEGMENTS.some(name => status?.segments?.[name]?.running));
   useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(async () => {
-      const next = await load();
-      if (next && !next.running) {
-        if (next.error) toast(`Scan failed: ${next.error}`, "error");
-        else toast(`Scan finished: ${next.result?.matches.length ?? 0} stocks`, "success");
-      }
-    }, POLL_MS);
+    if (!anyRunning) return;
+    const timer = setInterval(() => { void load(); tick(value => value + 1); }, POLL_MS);
     return () => clearInterval(timer);
-  }, [running, load, toast]);
+  }, [anyRunning, load]);
 
+  useEffect(() => {
+    if (!status?.segments) return;
+    for (const name of SEGMENTS) {
+      const running = Boolean(status.segments[name]?.running);
+      if (wasRunning.current[name] && !running) {
+        const label = SEGMENT_INFO[name].tab;
+        if (name === segment && status.error) {
+          if (status.error === "Scan stopped") toast(`${label} scan stopped. The previous result is kept.`, "info");
+          else toast(`${label} scan failed: ${status.error}`, "error");
+        } else {
+          toast(`${label} scan finished: ${status.segments[name]?.matches ?? 0} stocks`, "success");
+        }
+      }
+      wasRunning.current[name] = running;
+    }
+  }, [status, segment, toast]);
+
+  const info = SEGMENT_INFO[segment];
+  const running = Boolean(status?.running);
+  const otherRunning = SEGMENTS.find(name => name !== segment && status?.segments?.[name]?.running);
   const result = status?.result || null;
-  const rows = useMemo(() => visibleMatches(result?.matches || [], query, sort), [result, query, sort]);
+  const pool = useMemo(() => (result?.matches || []).filter(row =>
+    (!fnoOnly || hasFno(row, segment)) && (!superOnly || row.zone === "Super Bullish")), [result, fnoOnly, superOnly, segment]);
+  // Each count reflects the other filter, so it says how many rows ticking this box will show.
+  const superCount = (result?.matches || []).filter(row => row.zone === "Super Bullish" && (!fnoOnly || hasFno(row, segment))).length;
+  const toggleSuper = (checked: boolean) => {
+    localStorage.setItem(SUPER_KEY, checked ? "1" : "0");
+    setSuperOnly(checked);
+  };
+  const rows = useMemo(() => visibleMatches(pool, query, sort), [pool, query, sort]);
   const headers = columns(result?.rsPeriod || 123);
   const percent = status ? scanProgress(status) : 0;
+  const left = status && running ? secondsLeft(status) : null;
+  const fnoCount = segment === "cash" ? (result?.matches || []).filter(row => row.fno && (!superOnly || row.zone === "Super Bullish")).length : 0;
+
+  const download = () => {
+    const blob = new Blob([matchesCsv(rows, result?.rsPeriod || 123)], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `scanner_${segment}_${result?.session || "latest"}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
 
   return (
     <>
@@ -124,57 +209,109 @@ export function ScannerPage() {
         <div>
           <p className="eyebrow">Market data</p>
           <h1>Scanner</h1>
-          <p>F&amp;O stocks in an uptrend that closed strong today, on daily candles.</p>
+          <p>{info.subtitle}</p>
         </div>
       </div>
 
       <section className="card" aria-label="Scan results">
+        <div className="sc-tabs" role="tablist" aria-label="Segment">
+          {SEGMENTS.map(name => {
+            const summary = status?.segments?.[name];
+            const selected = name === segment;
+            return (
+              <button key={name} type="button" role="tab" aria-selected={selected} className="sc-tab" onClick={() => choose(name)}>
+                <span className="sc-tab-label">{SEGMENT_INFO[name].tab}</span>
+                {summary?.running ? <Spinner /> : summary?.matches != null ? <span className="sc-tab-count">{summary.matches}</span> : null}
+                <small>{summary?.running ? "Scanning…" : summary?.scannedAt ? `Scanned ${formatTime(summary.scannedAt)}` : name === "cash" ? "All NSE stocks" : "Stocks with futures"}</small>
+              </button>
+            );
+          })}
+        </div>
+
         <div className="toolbar">
           <div className="left">
             <div className="search">
               <IconSearch size={15} />
               <input className="input" type="search" placeholder="Search stock or symbol" aria-label="Search scan results" value={query} onChange={event => setQuery(event.target.value)} />
             </div>
+            {segment === "cash" && result ? (
+              <label className="sc-filter" title="Show only stocks that also trade in F&O">
+                <input type="checkbox" checked={fnoOnly} onChange={event => setFnoOnly(event.target.checked)} />
+                F&amp;O only ({fnoCount})
+              </label>
+            ) : null}
+            {result ? (
+              <label className="sc-filter" title="Show only Super Bullish stocks: above EMA 50 with RS-21, RS-51 and RS-123 all positive">
+                <input type="checkbox" checked={superOnly} onChange={event => toggleSuper(event.target.checked)} />
+                <span className="sc-zone super">Super Bullish</span> ({superCount})
+              </label>
+            ) : null}
             {result ? (
               <span className="sc-meta">
-                <strong>{result.matches.length}</strong> of {result.universe} F&amp;O stocks · session {result.session || "—"}
-                {result.scannedAt ? <> · scanned {formatTime(result.scannedAt)}</> : null}
+                {fnoOnly || superOnly || query ? <><strong>{rows.length}</strong> shown · </> : null}
+                <strong>{result.matches.length}</strong> of {indianInteger(result.universe)} stocks
+                {" "}· <span title={result.scannedAt ? `Scanned ${formatTime(result.scannedAt)}` : undefined}>session {formatSession(result.session)}</span>
               </span>
             ) : null}
           </div>
           <div className="right">
             {running ? (
-              <div className="sc-progress" role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-                <Spinner />
-                <span>Scanning {status!.done}/{status!.total || "…"}</span>
-                <span className="track"><span className="bar" style={{ width: `${percent}%` }} /></span>
-              </div>
-            ) : null}
-            <button type="button" className="btn primary sm" onClick={run} disabled={!brokerId || running || starting}>
-              {starting ? <Spinner /> : <IconPlay size={15} />}{result ? "Run scan again" : "Run scan"}
-            </button>
+              <>
+                <div className="sc-progress" role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                  <Spinner />
+                  <span>
+                    {status!.stopping ? "Stopping…"
+                      : status!.phase === "prices" ? `Checking today's prices of ${indianInteger(status!.total)} stocks…`
+                      : `Scanning ${indianInteger(status!.done)}/${status!.total ? indianInteger(status!.total) : "…"}${left != null ? ` · ${durationText(left)} left` : ""}`}
+                  </span>
+                  <span className="track"><span className="bar" style={{ width: `${percent}%` }} /></span>
+                </div>
+                <button type="button" className="btn sm" onClick={stop} disabled={busy !== null || status!.stopping}>
+                  {busy === "stop" ? <Spinner /> : <IconStop size={15} />}Stop
+                </button>
+              </>
+            ) : (
+              <>
+                {result && rows.length ? (
+                  <button type="button" className="btn ghost sm" onClick={download} title="Download the visible rows as a CSV file">
+                    <IconDownload size={15} />CSV
+                  </button>
+                ) : null}
+                <button type="button" className="btn primary sm" onClick={run} disabled={!brokerId || busy !== null || Boolean(otherRunning)}
+                  title={otherRunning ? `Wait for the ${SEGMENT_INFO[otherRunning].tab} scan to finish` : `Takes ${info.duration}`}>
+                  {busy === "start" ? <Spinner /> : <IconPlay size={15} />}{result ? `Run ${info.tab} scan again` : `Run ${info.tab} scan`}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {status?.error && !running ? <div className="card-body sc-alert"><Alert>{`Last scan failed: ${status.error}`}</Alert></div> : null}
+        {otherRunning && !running ? (
+          <div className="card-body sc-alert"><Alert tone="info">{`The ${SEGMENT_INFO[otherRunning].tab} scan is running. Scans run one at a time; this one can start when it finishes.`}</Alert></div>
+        ) : null}
+        {status?.error && !running && status.error !== "Scan stopped" ? <div className="card-body sc-alert"><Alert>{`Last scan failed: ${status.error}`}</Alert></div> : null}
         {error ? <div className="card-body sc-alert"><Alert>{error}</Alert></div> : null}
 
         {!brokerId && !result ? (
           <div className="empty">
             <strong>No market data account</strong>
-            <span>Initialize a Zerodha account to scan F&amp;O stocks.</span>
+            <span>Initialize a Zerodha account to scan {info.universe}.</span>
             <button type="button" className="btn primary sm" onClick={() => openDialog({ kind: "broker", broker: "zerodha" })}><IconLink size={15} />Connect Zerodha</button>
           </div>
         ) : !status ? (
           <div className="empty"><Spinner /><span>Loading…</span></div>
         ) : !result ? (
           <div className="empty">
-            <strong>{running ? "First scan running" : "No scan yet"}</strong>
-            <span>{running ? "Checking every F&O stock. This takes about a minute and a half." : "Run the scan to list the stocks that pass every condition."}</span>
+            <strong>{running ? `First ${info.tab} scan running` : `No ${info.tab} scan yet`}</strong>
+            <span>
+              {running
+                ? `It takes ${info.duration}. You can switch tabs or pages: the scan keeps running.`
+                : `Run the scan to list the ${info.universe} that pass every condition. It takes ${info.duration}.`}
+            </span>
           </div>
         ) : (
-          <div className="table-wrap" style={{ maxHeight: "calc(100vh - 330px)", minHeight: 220 }}>
-            <table className="data sc-table" aria-label="Stocks that pass the scan">
+          <div className="table-wrap" style={{ maxHeight: "calc(100vh - 380px)", minHeight: 220 }}>
+            <table className="data sc-table" aria-label={`${info.universe} that pass the scan`}>
               <thead>
                 <tr>
                   <th className="numeric sc-rank">#</th>
@@ -192,25 +329,37 @@ export function ScannerPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.length ? rows.map((row, index) => (
-                  <tr key={row.symbol}>
-                    <td className="numeric muted sc-rank">{index + 1}</td>
-                    <td className="sc-name">{row.name || row.symbol}</td>
-                    <td>
-                      <button type="button" className="sc-symbol" onClick={() => openChain(row)} title={`Open the ${row.symbol} option chain`}>{row.symbol}</button>
-                    </td>
-                    <td className="numeric">{marketNumber(row.close)}</td>
-                    <td className={`numeric ${tone(row.change_pct)}`}>{signedPercent(row.change_pct)}</td>
-                    <td className="numeric">{indianInteger(row.volume)}</td>
-                    <td className="numeric">{crore(row.turnover50)}</td>
-                    <RsCell value={row.rs21} />
-                    <RsCell value={row.rs51} />
-                    <RsCell value={row.rs} />
-                    <td><ZoneBadge zone={row.zone} /></td>
-                  </tr>
-                )) : (
+                {rows.length ? rows.map((row, index) => {
+                  const fno = hasFno(row, segment);
+                  return (
+                    <tr key={row.symbol}>
+                      <td className="numeric muted sc-rank">{index + 1}</td>
+                      <td className="sc-name">{row.name || row.symbol}</td>
+                      <td>
+                        <span className="sc-symbol-cell">
+                          {fno
+                            ? <button type="button" className="sc-symbol" onClick={() => openChain(row)} title={`Open the ${row.symbol} option chain`}>{row.symbol}</button>
+                            : <a className="sc-symbol" href={tradingViewUrl(row.symbol)} target="_blank" rel="noopener noreferrer" title={`Open ${row.symbol} on TradingView`}>{row.symbol}</a>}
+                          {segment === "cash" && fno ? <span className="sc-fno" title="Also trades in F&O: click the symbol for its option chain">F&amp;O</span> : null}
+                          <a className="sc-chart" href={tradingViewUrl(row.symbol)} target="_blank" rel="noopener noreferrer"
+                            title={`Open ${row.symbol} on TradingView (your layout)`} aria-label={`Open ${row.symbol} chart on TradingView`}>
+                            <IconCandles size={15} />
+                          </a>
+                        </span>
+                      </td>
+                      <td className="numeric">{marketNumber(row.close)}</td>
+                      <td className={`numeric ${tone(row.change_pct)}`}>{signedPercent(row.change_pct)}</td>
+                      <td className="numeric">{indianInteger(row.volume)}</td>
+                      <td className="numeric">{crore(row.turnover50)}</td>
+                      <RsCell value={row.rs21} />
+                      <RsCell value={row.rs51} />
+                      <RsCell value={row.rs} />
+                      <td><ZoneBadge zone={row.zone} /></td>
+                    </tr>
+                  );
+                }) : (
                   <tr><td colSpan={headers.length + 1} className="muted" style={{ textAlign: "center", padding: 28 }}>
-                    {result.matches.length ? "No stock matches your search." : "No F&O stock passed every condition in this session."}
+                    {result.matches.length ? "No stock matches your search or filter." : `No ${info.universe.replace(/s$/, "")} passed every condition in this session.`}
                   </td></tr>
                 )}
               </tbody>
@@ -220,8 +369,13 @@ export function ScannerPage() {
 
         {result?.conditions?.length ? (
           <details className="sc-conditions">
-            <summary>Scan conditions ({result.conditions.length}) · futures stocks only · zones</summary>
+            <summary>Scan conditions ({result.conditions.length}) · {segment === "cash" ? "every NSE stock and ETF" : "futures stocks only"} · zones</summary>
             <ol>{result.conditions.map(condition => <li key={condition}>{condition}</li>)}</ol>
+            {result.checked != null ? (
+              <p className="sc-note">
+                {indianInteger(result.universe)} stocks checked on today's price first; {indianInteger(result.checked)} were up on the day and closed in the upper part of their range, and only those needed their daily history.
+              </p>
+            ) : null}
             <ul className="sc-zone-help">{ZONE_HELP.split("\n").map(line => {
               const [name, rule] = line.split(": ");
               return <li key={name}><ZoneBadge zone={name as Zone} /> {rule}</li>;

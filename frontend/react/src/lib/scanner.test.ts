@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SORT, crore, indianInteger, nextSort, scanProgress, signedPercent, visibleMatches, type ScanMatch } from "./scanner";
+import {
+  DEFAULT_SORT, crore, durationText, indianInteger, matchesCsv, nextSort, scanProgress, secondsLeft, signedPercent, tradingViewSymbol,
+  tradingViewUrl, visibleMatches,
+  type ScanMatch,
+} from "./scanner";
 
 const row = (symbol: string, name: string, change_pct: number, rs: number | null): ScanMatch => ({
   symbol, name, change_pct, rs, close: 100, volume: 1, sma50: 0, sma200: 0, turnover50: 0, turnover100: 0,
@@ -58,5 +62,42 @@ describe("formatting", () => {
   it("reports progress as a whole percent", () => {
     expect(scanProgress({ done: 0, total: 0 })).toBe(0);
     expect(scanProgress({ done: 109, total: 218 })).toBe(50);
+    expect(scanProgress({ done: 0, total: 3161, phase: "prices" })).toBe(2);   // quick price check: just started
+  });
+});
+
+describe("time left", () => {
+  const start = "2026-12-07T15:45:00+05:30";
+  const at = (seconds: number) => new Date(start).getTime() + seconds * 1000;
+
+  it("estimates from the pace of the history phase", () => {
+    expect(secondsLeft({ phase: "history", done: 100, total: 1200, startedAt: start }, at(40))).toBe(440);
+    expect(durationText(440)).toBe("about 7 min");
+    expect(durationText(30)).toBe("less than a minute");
+  });
+
+  it("gives no estimate before there is a pace", () => {
+    expect(secondsLeft({ phase: "prices", done: 0, total: 3161, startedAt: start }, at(2))).toBeNull();
+    expect(secondsLeft({ phase: "history", done: 2, total: 1200, startedAt: start }, at(2))).toBeNull();
+  });
+});
+
+describe("TradingView links", () => {
+  it("opens the saved layout on the NSE symbol", () => {
+    expect(tradingViewUrl("TATACHEM")).toBe("https://in.tradingview.com/chart/lhZg6SHb/?symbol=NSE%3ATATACHEM");
+    expect(tradingViewSymbol("J&KBANK")).toBe("NSE:J_KBANK");
+    expect(tradingViewSymbol("BAJAJ-AUTO")).toBe("NSE:BAJAJ_AUTO");
+    expect(tradingViewSymbol("360ONE")).toBe("NSE:360ONE");
+  });
+});
+
+describe("matchesCsv", () => {
+  it("writes one line per stock, quoting names with commas", () => {
+    const csv = matchesCsv([{ ...row("TATACHEM", "Tata Chemicals, Ltd", 7.99, 0.12), fno: true },
+      { ...row("SYNCOMF", "Syncom Formulations", 11.88, null), fno: false }], 123);
+    const lines = csv.split("\n");
+    expect(lines[0]).toContain("RS-123 %");
+    expect(lines[1]).toBe('TATACHEM,"Tata Chemicals, Ltd",100.00,7.99,1,0.0,,,12.00,,Yes');
+    expect(lines[2].endsWith(",No")).toBe(true);
   });
 });

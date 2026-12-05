@@ -11,15 +11,16 @@ import { BooksPage } from "./pages/Books";
 import { ConsolePage } from "./pages/Console";
 import { OptionChainPage } from "./pages/OptionChain";
 import { OverviewPage } from "./pages/Overview";
+import { PaperBotPage } from "./pages/PaperBot";
 import { ScannerPage } from "./pages/Scanner";
 import { StrategiesPage } from "./pages/Strategies";
 import { useStore } from "./state/store";
 
-export type Route = "overview" | "strategies" | "console" | "books" | "chain" | "scanner" | "backtest";
-const ROUTES: Route[] = ["overview", "strategies", "console", "books", "chain", "scanner", "backtest"];
+export type Route = "overview" | "strategies" | "console" | "books" | "chain" | "scanner" | "backtest" | "paperbot";
+const ROUTES: Route[] = ["overview", "strategies", "console", "books", "chain", "scanner", "backtest", "paperbot"];
 
 function currentRoute(): Route {
-  const name = location.hash.replace(/^#\/?/, "") as Route;
+  const name = location.hash.replace(/^#\/?/, "").split("/")[0] as Route;  // "#/paperbot/<bot>" -> paperbot
   return ROUTES.includes(name) ? name : "overview";
 }
 
@@ -42,7 +43,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const titles: Record<Route, string> = { overview: "Overview", strategies: "Strategies", console: "Live console", books: "Trading books", chain: "Option chain", scanner: "Scanner", backtest: "Backtest" };
+    const titles: Record<Route, string> = { overview: "Overview", strategies: "Strategies", console: "Live console", books: "Trading books", chain: "Option chain", scanner: "Scanner", backtest: "Backtest", paperbot: "Paper bots" };
     document.title = `${titles[route]} · Shiv Algo`;
   }, [route]);
 
@@ -66,6 +67,7 @@ export function App() {
           {route === "chain" && <OptionChainPage />}
           {route === "scanner" && <ScannerPage />}
           {route === "backtest" && <BacktestPage />}
+          {route === "paperbot" && <PaperBotPage />}
         </main>
       </div>
       {dialog?.kind === "manualOrder" && <ManualOrder row={dialog.row} />}

@@ -3007,57 +3007,180 @@ def option_chain_view():
         return jsonify({"error": str(exc)}), 400
 
 
-# ------------------------------------------------------------------ F&O scanner (indicator/fno_screener.py)
+# ------------------------------------------------------------------ scanner (indicator/fno_screener.py)
+# Two segments with the same conditions: "fno" (stocks with futures) and "cash" (every NSE stock).
 
-SCANNER_RESULT_PATH = ROOT_DIR / "cache" / "fno_scanner.json"
+SCANNER_SEGMENTS = ("fno", "cash")
+SCANNER_RESULT_PATHS = {segment: ROOT_DIR / "cache" / f"{segment}_scanner.json" for segment in SCANNER_SEGMENTS}
 SCANNER_LOCK = threading.Lock()
-SCANNER_STATE: dict[str, Any] = {"running": False, "done": 0, "total": 0, "error": None, "startedAt": None}
+SCANNER_STATE: dict[str, dict[str, Any]] = {
+    segment: {"running": False, "stopping": False, "done": 0, "total": 0, "phase": None, "error": None, "startedAt": None}
+    for segment in SCANNER_SEGMENTS
+}
 
 
-def _scanner_saved_result() -> dict[str, Any] | None:
+def _scanner_segment(value: Any) -> str | None:
+    """The requested segment; F&O when none is given (the original scanner)."""
+    segment = str(value or "fno").strip().lower()
+    return segment if segment in SCANNER_SEGMENTS else None
+
+
+def _scanner_saved_result(segment: str = "fno") -> dict[str, Any] | None:
     try:
-        return json.loads(SCANNER_RESULT_PATH.read_text(encoding="utf-8"))
+        return json.loads(SCANNER_RESULT_PATHS[segment].read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
 
-def _scanner_worker(api_key: str, access_token: str) -> None:
+def _scanner_worker(api_key: str, access_token: str, segment: str = "fno") -> None:
     from indicator.fno_screener import run_scan
 
-    def progress(done: int, total: int) -> None:
+    def progress(done: int, total: int, phase: str = "history") -> None:
         with SCANNER_LOCK:
-            SCANNER_STATE.update(done=done, total=total)
+            SCANNER_STATE[segment].update(done=done, total=total, phase=phase)
+
+    def should_stop() -> bool:
+        with SCANNER_LOCK:
+            return bool(SCANNER_STATE[segment]["stopping"])
 
     try:
         kite = KiteConnect(api_key=api_key)
         kite.set_access_token(access_token)
-        outcome = run_scan(kite, progress=progress)
+        outcome = run_scan(kite, progress=progress, should_stop=should_stop, segment=segment)
         outcome["matches"] = [{key: value for key, value in item.items() if key != "failed"} for item in outcome["matches"]]
         outcome.pop("failures", None)
         outcome["scannedAt"] = datetime.now().isoformat(timespec="seconds")
-        SCANNER_RESULT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        SCANNER_RESULT_PATH.write_text(json.dumps(outcome), encoding="utf-8")
+        path = SCANNER_RESULT_PATHS[segment]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(outcome), encoding="utf-8")
         error = None
     except Exception as exc:  # report any failure to the page instead of losing the thread silently
         error = str(exc) or exc.__class__.__name__
     with SCANNER_LOCK:
-        SCANNER_STATE.update(running=False, error=error)
+        SCANNER_STATE[segment].update(running=False, stopping=False, error=error)
 
 
 @app.get("/api/scanner")
 @login_required
 def scanner_status():
-    """Progress of the running scan, if any, and the last finished result."""
+    """Progress of the segment's running scan, if any, its last finished result, and a summary of every segment."""
+    segment = _scanner_segment(request.args.get("segment"))
+    if segment is None:
+        return jsonify({"error": "Unknown scanner segment"}), 400
     with SCANNER_LOCK:
-        state = dict(SCANNER_STATE)
-    return jsonify({**state, "result": _scanner_saved_result()})
+        states = {name: dict(state) for name, state in SCANNER_STATE.items()}
+    summary = {}
+    for name in SCANNER_SEGMENTS:
+        saved = _scanner_saved_result(name) if name != segment else None
+        summary[name] = {"running": states[name]["running"]}
+        if saved is not None:
+            summary[name].update(matches=len(saved.get("matches") or []), scannedAt=saved.get("scannedAt"),
+                                 session=saved.get("session"))
+    result = _scanner_saved_result(segment)
+    if result is not None:
+        summary[segment].update(matches=len(result.get("matches") or []), scannedAt=result.get("scannedAt"),
+                                session=result.get("session"))
+    return jsonify({**states[segment], "segment": segment, "result": result, "segments": summary})
+
+
+@app.post("/api/scanner/stop")
+@login_required
+def scanner_stop():
+    """Ask the running scan of a segment to stop; the last finished result is kept."""
+    segment = _scanner_segment((request.get_json(silent=True) or {}).get("segment"))
+    if segment is None:
+        return jsonify({"error": "Unknown scanner segment"}), 400
+    with SCANNER_LOCK:
+        if not SCANNER_STATE[segment]["running"]:
+            return jsonify({"error": "No scan is running"}), 409
+        SCANNER_STATE[segment]["stopping"] = True
+    return jsonify({"stopping": True})
+
+
+# Paper-trading bots (virtual money, no orders) and the folder each one writes to.
+PAPER_BOT_DIRS = {
+    "trishul": Path(PROJECT_ROOT) / "paper_trading" / "trishul_nifty",
+    "future-rollover": Path(PROJECT_ROOT) / "paper_trading" / "future_rollover",
+}
+# Windows Task Scheduler entries that start each bot at 9:00 on weekdays.
+PAPER_BOT_TASKS = {"trishul": "Trishul Paper Bot", "future-rollover": "Future Rollover Paper Bot"}
+_PAPER_BOT_SCHEDULE_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def _paper_bot_schedule(bot: str) -> dict:
+    """Whether the bot's daily auto-start exists, and its next/last run (Windows only, cached 60 s)."""
+    cached = _PAPER_BOT_SCHEDULE_CACHE.get(bot)
+    if cached and time.time() - cached[0] < 60:
+        return cached[1]
+    info: dict = {"supported": os.name == "nt", "enabled": False}
+    if os.name == "nt":
+        try:
+            result = subprocess.run(
+                ["schtasks", "/Query", "/TN", PAPER_BOT_TASKS[bot], "/FO", "LIST", "/V"],
+                capture_output=True, text=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if result.returncode == 0:
+                fields = {}
+                for line in result.stdout.splitlines():
+                    key, _, value = line.partition(":")
+                    if value and key.strip() not in fields:
+                        fields[key.strip()] = value.strip()
+                info.update(
+                    enabled=fields.get("Scheduled Task State", "Enabled").lower() == "enabled",
+                    status=fields.get("Status", ""), next_run=fields.get("Next Run Time", ""),
+                    last_run=fields.get("Last Run Time", ""), last_result=fields.get("Last Result", ""),
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
+    _PAPER_BOT_SCHEDULE_CACHE[bot] = (time.time(), info)
+    return info
+
+
+@app.get("/api/paper-bot/<bot>")
+@login_required
+def paper_bot_files(bot: str):
+    """Read-only view of a paper bot's files: state, live marks, daily values, trades, log."""
+    folder = PAPER_BOT_DIRS.get(bot)
+    if folder is None:
+        return jsonify({"error": "Unknown paper bot"}), 404
+
+    def read_json(name: str):
+        path = folder / name
+        try:
+            return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        except (OSError, ValueError):
+            return None
+
+    def read_csv(name: str) -> list[dict]:
+        path = folder / name
+        if not path.exists():
+            return []
+        with path.open(newline="", encoding="utf-8") as handle:
+            return list(csv.DictReader(handle))
+
+    log_path = folder / "bot.log"
+    log_lines: list[str] = []
+    if log_path.exists():
+        log_lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
+    return jsonify({
+        "state": read_json("state.json"),
+        "live": read_json("live.json"),
+        "daily": read_csv("daily.csv"),
+        "trades": read_csv("trades.csv")[-300:],
+        "log": log_lines,
+        "schedule": _paper_bot_schedule(bot),
+    })
 
 
 @app.post("/api/scanner/run")
 @login_required
 def scanner_run():
-    """Start a scan of every F&O stock on daily candles. It takes a minute or two (Zerodha rate limits)."""
+    """Start a scan of every F&O (or NSE cash) stock on daily candles; minutes, because of Zerodha rate limits."""
     payload = request.get_json(silent=True) or {}
+    segment = _scanner_segment(payload.get("segment"))
+    if segment is None:
+        return jsonify({"error": "Unknown scanner segment"}), 400
     broker_id = payload.get("brokerId")
     broker = db.session.get(Broker, int(broker_id)) if str(broker_id or "").isdigit() else None
     if broker is None:
@@ -3065,12 +3188,14 @@ def scanner_run():
     if broker is None or not broker.access_token:
         return jsonify({"error": "Initialize a Zerodha broker first"}), 400
     with SCANNER_LOCK:
-        if SCANNER_STATE["running"]:
-            return jsonify({"error": "A scan is already running"}), 409
-        SCANNER_STATE.update(running=True, done=0, total=0, error=None,
-                             startedAt=datetime.now().isoformat(timespec="seconds"))
-    threading.Thread(target=_scanner_worker, args=(broker.api_key, broker.access_token),
-                     name="fno-scanner", daemon=True).start()
+        busy = next((name for name, state in SCANNER_STATE.items() if state["running"]), None)
+        if busy:  # both scans share Zerodha's historical-data rate limit: one at a time
+            label = "F&O" if busy == "fno" else "cash"
+            return jsonify({"error": f"The {label} scan is still running. Wait for it to finish or stop it."}), 409
+        SCANNER_STATE[segment].update(running=True, stopping=False, done=0, total=0, phase="prices", error=None,
+                                      startedAt=datetime.now().isoformat(timespec="seconds"))
+    threading.Thread(target=_scanner_worker, args=(broker.api_key, broker.access_token, segment),
+                     name=f"{segment}-scanner", daemon=True).start()
     return jsonify({"started": True}), 202
 
 

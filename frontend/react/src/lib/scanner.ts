@@ -1,4 +1,31 @@
-/** One stock that passed every condition of the F&O momentum scan (backend/indicator/fno_screener.py). */
+/** The two universes the same scan runs on: stocks with futures, or every NSE cash stock. */
+export type ScanSegment = "fno" | "cash";
+
+export const SEGMENT_INFO: Record<ScanSegment, { tab: string; universe: string; subtitle: string; duration: string }> = {
+  fno: {
+    tab: "F&O", universe: "F&O stocks", duration: "about a minute",
+    subtitle: "F&O stocks in an uptrend that closed strong today, on daily candles.",
+  },
+  cash: {
+    tab: "Cash", universe: "NSE cash stocks", duration: "5 to 8 minutes",
+    subtitle: "Every NSE stock and ETF (cash segment) in an uptrend that closed strong today, on daily candles.",
+  },
+};
+
+/** Your saved TradingView chart layout (https://in.tradingview.com/chart/<layout>/). */
+export const TRADINGVIEW_LAYOUT = "lhZg6SHb";
+
+/** TradingView's NSE ticker: "&" and "-" are written "_" (J&KBANK -> J_KBANK, BAJAJ-AUTO -> BAJAJ_AUTO). */
+export function tradingViewSymbol(symbol: string): string {
+  return `NSE:${symbol.toUpperCase().replace(/[&-]/g, "_")}`;
+}
+
+/** Open the stock in your TradingView layout: same indicators and drawings, this symbol. */
+export function tradingViewUrl(symbol: string, layout = TRADINGVIEW_LAYOUT): string {
+  return `https://in.tradingview.com/chart/${layout}/?symbol=${encodeURIComponent(tradingViewSymbol(symbol))}`;
+}
+
+/** One stock that passed every condition of the momentum scan (backend/indicator/fno_screener.py). */
 export interface ScanMatch {
   symbol: string;
   name: string;
@@ -18,24 +45,61 @@ export interface ScanMatch {
   rs51?: number | null;
   rs21?: number | null;
   zone?: Zone | null;
+  /** The stock also has futures and options (always true on the F&O scan). */
+  fno?: boolean;
 }
 
 export interface ScanResult {
+  segment?: ScanSegment;
   session: string | null;
   universe: number;
+  /** Stocks whose daily history was checked (the rest failed on today's price already). */
+  checked?: number;
   conditions: string[];
   rsPeriod: number;
   matches: ScanMatch[];
   scannedAt?: string;
 }
 
+export interface SegmentSummary { running: boolean; matches?: number; scannedAt?: string | null; session?: string | null }
+
 export interface ScannerStatus {
+  segment?: ScanSegment;
   running: boolean;
+  stopping?: boolean;
+  /** "prices": checking today's quotes of the whole universe; "history": daily candles stock by stock. */
+  phase?: "prices" | "history" | null;
   done: number;
   total: number;
   error: string | null;
   startedAt: string | null;
   result: ScanResult | null;
+  segments?: Partial<Record<ScanSegment, SegmentSummary>>;
+}
+
+/** Seconds left in the history phase, from the pace so far (null until there is a pace). */
+export function secondsLeft(status: Pick<ScannerStatus, "phase" | "done" | "total" | "startedAt">, now = Date.now()): number | null {
+  if (status.phase !== "history" || !status.startedAt || status.done < 5 || status.total <= status.done) return null;
+  const elapsed = (now - new Date(status.startedAt).getTime()) / 1000;
+  return elapsed > 0 ? Math.round((elapsed / status.done) * (status.total - status.done)) : null;
+}
+
+export function durationText(seconds: number): string {
+  if (seconds < 60) return "less than a minute";
+  const minutes = Math.round(seconds / 60);
+  return `about ${minutes} min`;
+}
+
+/** The visible rows as CSV, for a spreadsheet. */
+export function matchesCsv(rows: ScanMatch[], rsPeriod: number): string {
+  const header = ["Symbol", "Name", "Close", "% Change", "Volume", "Avg turnover (Cr)", "RS-21 %", "RS-51 %", `RS-${rsPeriod} %`, "Zone", "F&O"];
+  const pct = (value: number | null | undefined) => value == null ? "" : (value * 100).toFixed(2);
+  const quote = (text: string) => /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  const lines = rows.map(row => [
+    row.symbol, row.name || "", row.close.toFixed(2), row.change_pct.toFixed(2), Math.round(row.volume).toString(),
+    (row.turnover50 / 1e7).toFixed(1), pct(row.rs21), pct(row.rs51), pct(row.rs), row.zone || "", row.fno === false ? "No" : "Yes",
+  ].map(value => quote(String(value))).join(","));
+  return [header.join(","), ...lines].join("\n");
 }
 
 export type Zone = "Super Bullish" | "Bullish" | "Mild Bullish";
@@ -90,6 +154,7 @@ export function signedPercent(value: number | null | undefined, digits = 2): str
   return `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
 }
 
-export function scanProgress(status: Pick<ScannerStatus, "done" | "total">): number {
+export function scanProgress(status: Pick<ScannerStatus, "done" | "total"> & { phase?: ScannerStatus["phase"] }): number {
+  if (status.phase === "prices") return 2;
   return status.total > 0 ? Math.min(100, Math.round((status.done / status.total) * 100)) : 0;
 }

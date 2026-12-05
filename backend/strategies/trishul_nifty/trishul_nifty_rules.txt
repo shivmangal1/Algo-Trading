@@ -1,0 +1,197 @@
+TRISHUL-NIFTY STRATEGY - RULES FOR CORRECTION
+==============================================
+
+Each rule below shows what the code does TODAY (copied from the EMA-50 strategy).
+Write your change on the "CORRECTION:" line under each rule.
+Leave it empty if the rule is correct as it is.
+
+
+----------------------------------------------
+PART 1 - SETTINGS
+----------------------------------------------
+
+1.1  Underlying: NIFTY 50 (spot price is used for the signal).
+CORRECTION:
+
+1.2  Timeframe: 60 minutes (choices: 1, 2, 3, 5, 10, 15, 30, 45, 60 minutes, or 1 day).
+CORRECTION:
+
+1.3  EMA length: 50. On start, 500 past candles are loaded so the EMA matches the Zerodha chart.
+CORRECTION:
+
+1.4  Quantity: 1 lot (65) for every leg.
+CORRECTION:
+
+1.5  Product: NRML (carried overnight).
+CORRECTION:
+
+1.6  Mode: Paper or Live (selected in the dashboard).
+CORRECTION:
+
+
+----------------------------------------------
+PART 2 - SIGNAL
+----------------------------------------------
+
+2.1  Every live tick replaces the close of the candle that is still forming,
+     and the EMA is recalculated.
+CORRECTION:
+
+2.2  Price moves from below the EMA to above it  = CROSS ABOVE (bullish).
+     Price moves from above the EMA to below it  = CROSS BELOW (bearish).
+CORRECTION:
+
+2.3  The signal fires inside the candle (on the tick), not at the candle close.
+CORRECTION:
+
+
+----------------------------------------------
+PART 3 - WHEN AN ENTRY IS ALLOWED
+----------------------------------------------
+
+3.1  Only when no position is open.
+CORRECTION:
+
+3.2  At most ONE entry per day.
+CORRECTION:
+
+3.3  Only before the entry cutoff time: 15:00.
+CORRECTION:
+
+3.4  Start time (12:33 in your settings) applies only to the first day after
+     pressing Start. From the second day, entries are possible from 09:15.
+CORRECTION:
+
+
+----------------------------------------------
+PART 4 - ENTRY BASKET (4 legs)
+----------------------------------------------
+
+4.1  BULLISH (cross above):
+       BUY  1 lot NIFTY future (nearest month)
+       SELL 1 lot ATM CALL
+       BUY  1 lot OTM CALL  (hedge)
+       BUY  1 lot OTM PUT   (hedge)
+CORRECTION:
+
+4.2  BEARISH (cross below):
+       SELL 1 lot NIFTY future (nearest month)
+       SELL 1 lot ATM PUT
+       BUY  1 lot OTM CALL  (hedge)
+       BUY  1 lot OTM PUT   (hedge)
+CORRECTION:
+
+4.3  Sold option strike: ATM, measured from the FUTURES price.
+     (Other choices: 1-N strikes ITM or OTM, or a fixed strike.)
+CORRECTION:
+
+4.4  Option expiry: the expiry written in the settings (now 23 NOV 2026, already passed).
+     If that field is empty, the nearest expiry is used (this week's weekly).
+CORRECTION:
+
+4.5  Hedge strikes: the OTM call and the OTM put whose premium is closest
+     to 10% of the sold option's premium.
+     Example: sold premium 180 -> hedges about Rs 18 each.
+CORRECTION:
+
+4.6  Order sequence: hedges first, then future, then sold option.
+     If any order is rejected, the orders already placed are reversed.
+CORRECTION:
+
+
+----------------------------------------------
+PART 5 - STOP-LOSS (on the futures price)
+----------------------------------------------
+
+5.1  Stop distance, the first that applies:
+       a) a fixed amount (if switched on)
+       b) a % of the future's entry price (if set)
+       c) otherwise = the sold option's premium   <- your current setting
+CORRECTION:
+
+5.2  Bullish: stop = future entry - stop distance.
+     Bearish: stop = future entry + stop distance.
+     Example: BUY future 25,844, sold 25850 CE at 180 -> stop at 25,664.
+CORRECTION:
+
+
+----------------------------------------------
+PART 6 - WHAT HAPPENS WHEN THE STOP IS HIT (conversion, not exit)
+----------------------------------------------
+
+6.1  Close ONLY the future.
+CORRECTION:
+
+6.2  KEEP the original sold option and both original hedges.
+CORRECTION:
+
+6.3  ADD a short ATM straddle: SELL 1 ATM CALL + SELL 1 ATM PUT
+     at the strike nearest the current futures price.
+CORRECTION:
+
+6.4  ADD a new hedge pair: BUY 1 OTM CALL + BUY 1 OTM PUT, the most expensive
+     pair whose combined premium is at most 20% of the straddle premium.
+CORRECTION:
+
+6.5  After the conversion there is NO further automatic action
+     (no stop, no target, no exit).
+CORRECTION:
+
+
+----------------------------------------------
+PART 7 - EXIT
+----------------------------------------------
+
+7.1  An opposite EMA cross does NOT close or reverse the position.
+CORRECTION:
+
+7.2  There is NO profit target.
+CORRECTION:
+
+7.3  There is NO maximum loss inside the strategy.
+     (The dashboard has Max Profit / Max Loss settings; yours are 0 = off.)
+CORRECTION:
+
+7.4  The position is closed only by the Exit button in the dashboard,
+     or when its legs expire.
+CORRECTION:
+
+7.5  After the legs expire, the strategy still "remembers" the position
+     and takes NO new trade until you press Exit.
+CORRECTION:
+
+
+----------------------------------------------
+PART 8 - EXPIRY AND ROLLOVER
+----------------------------------------------
+
+8.1  Options and future are NOT rolled to the next expiry. They are held into expiry.
+CORRECTION:
+
+8.2  The future is always the nearest month at the time of entry.
+CORRECTION:
+
+
+----------------------------------------------
+PART 9 - DAILY RUNNING (positional)
+----------------------------------------------
+
+9.1  Once started, the strategy keeps running day after day. No daily restart is needed.
+CORRECTION:
+
+9.2  Every morning you must log in to Zerodha (SEBI rule). The strategy then
+     restarts by itself and keeps the open position.
+CORRECTION:
+
+9.3  After that login, the strategy waits until the start time (12:33) before
+     it watches the position again. Between login and 12:33 the stop is NOT watched.
+CORRECTION:
+
+
+----------------------------------------------
+PART 10 - ANYTHING NEW YOU WANT TO ADD
+----------------------------------------------
+
+10.1
+10.2
+10.3
