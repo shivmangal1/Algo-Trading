@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { IconDownload, IconPlus, IconRefresh, IconSearch } from "../components/icons";
+import { IconDownload, IconPlus, IconPulse, IconRefresh, IconSearch } from "../components/icons";
 import { Segmented, Spinner } from "../components/ui";
 import { api, downloadBlob, postJson } from "../lib/api";
 import {
-  BOOK_COLUMNS, TIME_COLUMNS, bookDateParts, bookModeRows, currentPnlRows, filterAndSort, groupPositions, orderRowKey, positionRowKey,
+  analyzableGroups, BOOK_COLUMNS, TIME_COLUMNS, bookDateParts, bookModeRows, currentPnlRows, filterAndSort, groupPositions, orderRowKey, positionRowKey,
   rowMode, stopOf, type BookSort, type BookTab,
 } from "../lib/books";
 import { tradeBookCsv } from "../lib/csv";
@@ -103,6 +103,7 @@ export function BooksPage() {
   const modeLabel = bookMode === "paper" ? "Paper" : "Live";
   const filtered = Boolean(query.trim());
   const groups = useMemo(() => (isPositions ? groupPositions(rows) : []), [isPositions, rows]);
+  const analyzable = useMemo(() => new Set(analyzableGroups(groups).map(group => group.key)), [groups]);
   const canExit = (row: BookRow) => Boolean(row.exitable) && Number(row.quantity) !== 0;
   const exitableRows = isPositions ? rows.filter(canExit) : [];
   const selectedRows = exitableRows.filter(row => selected.has(positionRowKey(row)));
@@ -393,6 +394,12 @@ export function BooksPage() {
                         {group.exchange ? <span className="badge">{group.exchange}</span> : null}
                         <small>{group.rows.length} position{group.rows.length === 1 ? "" : "s"}{group.open !== group.rows.length ? ` · ${group.open} open` : ""}</small>
                       </button>
+                      {analyzable.has(group.key) ? (
+                        <button type="button" className="btn sm ghost pa-analyze" title={`Payoff, breakevens and Greeks for ${group.name}`}
+                          onClick={() => openDialog({ kind: "analyzer", groupKey: group.key })}>
+                          <IconPulse size={14} />Analyze
+                        </button>
+                      ) : null}
                     </td>
                     <td className={`numeric ${group.quantity < 0 ? "negative" : ""}`}>{group.quantity.toLocaleString("en-IN")}</td>
                     <td colSpan={3} className="muted" style={{ fontSize: 12 }}>Group total</td>

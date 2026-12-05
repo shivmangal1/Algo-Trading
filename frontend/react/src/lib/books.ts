@@ -160,6 +160,12 @@ export function groupPositions(rows: BookRow[]): PositionGroup[] {
   return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name) || a.exchange.localeCompare(b.exchange));
 }
 
+/** Groups the position analyzer can draw: futures and options on NFO or BFO. */
+export function analyzableGroups(groups: PositionGroup[]): PositionGroup[] {
+  return groups.filter(group => (group.exchange === "NFO" || group.exchange === "BFO")
+    && group.rows.some(row => /(FUT|CE|PE)$/.test(String(row.tradingsymbol || "").toUpperCase())));
+}
+
 /** Apply 1-second WebSocket prices to open positions and adjust the P&L totals by the change. */
 export function applyPositionLtps(books: Books, prices: Record<string, { last_price?: number | null }>): Books {
   let totalDelta = 0;

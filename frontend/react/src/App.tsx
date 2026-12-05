@@ -4,6 +4,7 @@ import { Topbar } from "./components/Topbar";
 import { BookDetails } from "./dialogs/BookDetails";
 import { BrokerDialog } from "./dialogs/BrokerDialog";
 import { ManualOrder } from "./dialogs/ManualOrder";
+import { PositionAnalyzer } from "./dialogs/PositionAnalyzer";
 import { StoplossDialog } from "./dialogs/StoplossDialog";
 import { StrategyDialog } from "./dialogs/StrategyDialog";
 import { BacktestPage } from "./pages/Backtest";
@@ -75,6 +76,7 @@ export function App() {
       {dialog?.kind === "broker" && <BrokerDialog initialBroker={dialog.broker} />}
       {dialog?.kind === "bookDetails" && <BookDetails tab={dialog.tab} rowKey={dialog.key} />}
       {dialog?.kind === "stoploss" && <StoplossDialog row={dialog.row} />}
+      {dialog?.kind === "analyzer" && <PositionAnalyzer groupKey={dialog.groupKey} />}
     </div>
   );
 }

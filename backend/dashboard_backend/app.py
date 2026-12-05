@@ -3007,6 +3007,102 @@ def option_chain_view():
         return jsonify({"error": str(exc)}), 400
 
 
+# ------------------------------------------------------------------ position analyzer
+# Everything the browser needs to draw a payoff for one underlying's positions: what each contract
+# is (future/option, strike, expiry, lot size), its live price, the spot, and open interest by strike.
+# The payoff, breakevens, POP and Greeks are computed in the browser (frontend/react/src/lib/analyzer.ts).
+
+POSITION_ANALYZER_MAX_LEGS = 40
+POSITION_ANALYZER_OI_STRIKES = 20   # strikes on each side of the spot
+
+
+@app.get("/api/position-analyzer")
+@login_required
+def position_analyzer():
+    underlying = re.sub(r"\s+", "", str(request.args.get("underlying") or "")).upper()
+    exchange = str(request.args.get("exchange") or "NFO").strip().upper()
+    symbols = list(dict.fromkeys(
+        symbol.strip().upper() for symbol in str(request.args.get("symbols") or "").split(",") if symbol.strip()
+    ))[:POSITION_ANALYZER_MAX_LEGS]
+    if exchange not in {"NFO", "BFO"} or not re.fullmatch(r"[A-Z0-9&_-]{1,30}", underlying):
+        return jsonify({"error": "Choose an F&O underlying on NFO or BFO"}), 400
+    if not symbols or any(not re.fullmatch(r"[A-Z0-9&_-]{1,40}", symbol) for symbol in symbols):
+        return jsonify({"error": "No F&O contracts to analyze"}), 400
+    broker = _option_chain_broker()
+    if broker is None:
+        return jsonify({"error": "Log in to Zerodha to analyze positions"}), 400
+    try:
+        client = ZerodhaOptionChainClient(api_key=broker.api_key, access_token=broker.access_token)
+        by_symbol = {str(row.get("tradingsymbol") or "").upper(): row for row in client.get_instrument_master(exchange=exchange)}
+
+        def iso_day(value: Any) -> str | None:
+            try:
+                return datetime.strptime(str(value), "%d%b%Y").date().isoformat()
+            except (TypeError, ValueError):
+                return None
+
+        instruments: dict[str, dict[str, Any]] = {}
+        for symbol in symbols:
+            row = by_symbol.get(symbol)
+            kind = str((row or {}).get("instrument_type") or "").upper()
+            if row is None or kind not in {"FUT", "CE", "PE"}:
+                continue
+            instruments[symbol] = {
+                "type": kind,
+                "strike": _safe_float(row.get("strike"), None) if kind != "FUT" else None,
+                "expiry": iso_day(row.get("expiry")),
+                "lotSize": max(int(_safe_float(row.get("lot_size"), 1) or 1), 1),
+                "ltp": None,
+            }
+        if not instruments:
+            raise ValueError(f"None of these contracts were found on {exchange}")
+        name = next((str(by_symbol[symbol].get("name") or "").upper() for symbol in instruments if by_symbol[symbol].get("name")), underlying)
+        quote_key = (ZerodhaOptionChainClient.UNDERLYING_QUOTE_MAP.get(name)
+                     or f"{'BSE' if exchange == 'BFO' else 'NSE'}:{name}")
+        quotes = client.get_quotes([quote_key] + [f"{exchange}:{symbol}" for symbol in instruments])
+        spot_quote = quotes.get(quote_key) or {}
+        spot = _safe_float(spot_quote.get("last_price"), None)
+        if not spot or spot <= 0:
+            raise ValueError(f"No live price for {name}")
+        for symbol, item in instruments.items():
+            item["ltp"] = _safe_float((quotes.get(f"{exchange}:{symbol}") or {}).get("last_price"), None)
+
+        # Open interest around the spot for the nearest option expiry the positions hold.
+        oi_rows: list[dict[str, Any]] = []
+        option_expiries = sorted({item["expiry"] for item in instruments.values() if item["type"] != "FUT" and item["expiry"]})
+        oi_expiry = option_expiries[0] if option_expiries else None
+        try:
+            if oi_expiry:
+                contracts = [row for row in client.get_option_contracts(underlying=name, exchange=exchange)
+                             if iso_day(row.get("expiry")) == oi_expiry and row.get("strike") is not None]
+                by_key = {(str(row.get("instrument_type") or "").upper(), float(row["strike"])): row for row in contracts}
+                strikes = sorted({strike for kind, strike in by_key if kind == "CE"} & {strike for kind, strike in by_key if kind == "PE"})
+                if strikes:
+                    atm = min(range(len(strikes)), key=lambda index: abs(strikes[index] - spot))
+                    visible = strikes[max(0, atm - POSITION_ANALYZER_OI_STRIKES): atm + POSITION_ANALYZER_OI_STRIKES + 1]
+                    oi_quotes = client.get_quotes([f"{exchange}:{by_key[(kind, strike)]['tradingsymbol']}"
+                                                   for strike in visible for kind in ("CE", "PE")])
+                    for strike in visible:
+                        oi = {kind: _safe_float((oi_quotes.get(f"{exchange}:{by_key[(kind, strike)]['tradingsymbol']}") or {}).get("oi"), None)
+                              for kind in ("CE", "PE")}
+                        oi_rows.append({"strike": strike, "callOi": oi["CE"], "putOi": oi["PE"]})
+        except (OSError, ValueError, KeyError, requests.RequestException):
+            oi_rows = []   # open interest is a nice-to-have; the payoff still works without it
+
+        return jsonify({
+            "underlying": name,
+            "exchange": exchange,
+            "spot": spot,
+            "spotChange": _quote_change(spot_quote),
+            "asOf": datetime.now(EXCHANGE_TZ).isoformat(),
+            "instruments": instruments,
+            "oiExpiry": oi_expiry,
+            "oi": oi_rows,
+        })
+    except (OSError, ValueError, KeyError, requests.RequestException) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
 # ------------------------------------------------------------------ scanner (indicator/fno_screener.py)
 # Two segments with the same conditions: "fno" (stocks with futures) and "cash" (every NSE stock).
 

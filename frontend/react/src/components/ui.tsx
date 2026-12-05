@@ -49,7 +49,7 @@ interface OverlayProps {
   closable?: boolean;
   footer?: ReactNode;
   children: ReactNode;
-  size?: "md" | "lg" | "xl";
+  size?: "md" | "lg" | "xl" | "full";
   as?: "dialog" | "drawer";
   wide?: boolean;
   headExtra?: ReactNode;

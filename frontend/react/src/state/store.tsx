@@ -30,6 +30,7 @@ export type DialogState =
   | { kind: "broker"; broker: "zerodha" | "kotak" }
   | { kind: "bookDetails"; tab: "positions" | "orders"; key: string }
   | { kind: "stoploss"; row: BookRow }
+  | { kind: "analyzer"; groupKey: string }
   | null;
 
 interface Store {
