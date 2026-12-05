@@ -715,3 +715,27 @@ dl.kv dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; }
   .pa-groups, .pa-main, .pa-side { overflow: visible; }
   .pa-metrics, .pa-controls { grid-template-columns: 1fr 1fr; }
 }
+
+/* ------------------------------------------------------------ Dhan account card (dhan-*) */
+.dhan-logo { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #1f8a5b; color: #fff; font-size: 17px; font-weight: 700; line-height: 1; }
+.dhan-logo.small { width: 22px; height: 22px; font-size: 13px; }
+.dhan-card { display: inline-flex; align-items: stretch; height: 40px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-2); }
+.dhan-card.off .dhan-logo { background: var(--ink-3); }
+.dhan-main { display: inline-flex; align-items: center; gap: 9px; padding: 0 10px 0 6px; border: 0; background: none; color: var(--ink); font: inherit; cursor: pointer; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.dhan-main:hover, .dhan-more:hover { background: var(--hover); }
+.dhan-text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15; }
+.dhan-text strong { font-size: 12.5px; font-weight: 650; }
+.dhan-text small { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; }
+.dhan-amount { margin-left: 6px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dhan-more { display: inline-grid; place-items: center; width: 30px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--ink-2); cursor: pointer; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.menu.dhan-menu { width: 220px; padding: 4px; }
+.dhan-menu > button, .dhan-menu > a { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: 13.5px; text-align: left; text-decoration: none; cursor: pointer; }
+.dhan-menu > * + * { border-top: 1px solid var(--line); border-radius: 0; }
+.dhan-menu > button:hover:not(:disabled), .dhan-menu > a:hover { background: var(--hover); }
+.dhan-menu > button:disabled { color: var(--ink-3); cursor: default; }
+.dhan-menu > button.danger { color: var(--bad); }
+.dhan-dl { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; margin: 0; font-size: 13px; }
+.dhan-dl dt { color: var(--ink-3); }
+.dhan-dl dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.dhan-dl dd.strong { font-weight: 700; font-size: 14px; }
+@media (max-width: 1100px) { .dhan-text { display: none; } }

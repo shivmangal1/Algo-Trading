@@ -3,7 +3,7 @@ import { api } from "../lib/api";
 import { applyPositionLtps, EMPTY_BOOKS, stabilizeBooks, type BookTab } from "../lib/books";
 import { strategySlots } from "../lib/env";
 import { liveOrderMessages } from "../lib/strategy";
-import type { BookRow, Books, DashboardData, MarketFeed, Mode, Scope } from "../lib/types";
+import type { BookRow, Books, BrokerKind, DashboardData, MarketFeed, Mode, Scope } from "../lib/types";
 import { IconAlert, IconCheck, IconX } from "../components/icons";
 import { Overlay } from "../components/ui";
 
@@ -27,7 +27,8 @@ export interface ConfirmOptions {
 export type DialogState =
   | { kind: "manualOrder"; row: BookRow | null }
   | { kind: "strategy"; key: string; scope: Scope }
-  | { kind: "broker"; broker: "zerodha" | "kotak" }
+  | { kind: "broker"; broker: BrokerKind }
+  | { kind: "dhanDetails"; brokerId: number }
   | { kind: "bookDetails"; tab: "positions" | "orders"; key: string }
   | { kind: "stoploss"; row: BookRow }
   | { kind: "analyzer"; groupKey: string }

@@ -41,4 +41,5 @@ export const IconUpload = make(<><path d="M12 21V9M7 14l5-5 5 5" /><path d="M5 3
 export const IconShield = make(<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3Z" />);
 export const IconPulse = make(<path d="M3 12h4l3-8 4 16 3-8h4" />);
 export const IconLayers = make(<><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 13 9 5 9-5" /></>);
+export const IconDots = make(<><circle cx="12" cy="5" r="1.2" fill="currentColor" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /><circle cx="12" cy="19" r="1.2" fill="currentColor" /></>);
 export const IconCalendar = make(<><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>);

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, postJson } from "../lib/api";
 import { dashboardUser } from "../lib/env";
-import { clockText, marketSession } from "../lib/format";
+import { DHAN_WEB } from "../dialogs/DhanDetails";
+import { clockText, marketSession, money } from "../lib/format";
 import type { Broker } from "../lib/types";
 import { useStore } from "../state/store";
-import { IconAlert, IconChevron, IconLink, IconLogout, IconMoon, IconPlus, IconSun, IconTrash } from "./icons";
+import { IconAlert, IconChevron, IconDots, IconExit, IconInfo, IconLink, IconLogout, IconMoon, IconPlus, IconRefresh, IconSun, IconTrash } from "./icons";
 import { Spinner } from "./ui";
 
 function useClock() {
@@ -148,6 +149,73 @@ function OrderBrokerMenu() {
   );
 }
 
+/** Dhan account card: available margin, connection state and a menu, like Dhan's own account widget. */
+function DhanCard() {
+  const { data, openDialog, loadDashboard, toast, confirm } = useStore();
+  const { open, setOpen, ref } = usePopover();
+  const [busy, setBusy] = useState<"" | "renew" | "refresh" | "disconnect">("");
+  const account = (data?.brokers || []).find(item => item.broker === "dhan");
+  if (!account) {
+    return (
+      <button type="button" className="broker-pill" onClick={() => openDialog({ kind: "broker", broker: "dhan" })} title="Connect your Dhan account">
+        <span className="dhan-logo small" aria-hidden="true">ध</span>
+        <span className="name">Connect Dhan</span>
+      </button>
+    );
+  }
+  const connected = Boolean(account.initialized);
+  const available = account.health?.funds?.available;
+  const status = connected ? "Connected" : account.health?.error === "Disconnected" ? "Disconnected" : "Reconnect needed";
+
+  const run = async (kind: typeof busy, action: () => Promise<{ message?: string } | void>, done?: string) => {
+    setBusy(kind);
+    try {
+      const result = await action();
+      toast((result && result.message) || done || "Done.", "success");
+      await loadDashboard();
+    } catch (error) { toast((error as Error).message); }
+    finally { setBusy(""); }
+  };
+  const disconnect = async () => {
+    setOpen(false);
+    if (!await confirm({ title: "Disconnect Dhan?", message: "The dashboard forgets the access token and stops logging in automatically. Your client ID stays, so reconnecting is just pasting a new token.", confirmLabel: "Disconnect", danger: true })) return;
+    run("disconnect", () => postJson(`/api/brokers/${account.id}/dhan/disconnect`));
+  };
+
+  return (
+    <div className="menu-anchor" ref={ref}>
+      <div className={`dhan-card${connected ? "" : " off"}`}>
+        <button type="button" className="dhan-main" onClick={() => { setOpen(false); openDialog({ kind: "dhanDetails", brokerId: account.id }); }} title={`${account.name}: broker details`}>
+          <span className="dhan-logo" aria-hidden="true">ध</span>
+          <span className="dhan-text">
+            <strong>Margin available</strong>
+            <small className={connected ? "positive" : "negative"}>{status}{connected ? <IconLink size={12} /> : null}</small>
+          </span>
+          <span className="dhan-amount">{connected && available != null ? money(available).replace(/\.00$/, "") : "—"}</span>
+        </button>
+        <button type="button" className="dhan-more" aria-label="Dhan menu" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {busy ? <Spinner /> : <IconDots size={16} />}
+        </button>
+      </div>
+      {open && (
+        <div className="menu dhan-menu" role="menu">
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); openDialog({ kind: "dhanDetails", brokerId: account.id }); }}><IconInfo size={16} />Broker details</button>
+          <a role="menuitem" href={DHAN_WEB} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}><IconPlus size={16} />Add funds</a>
+          <button type="button" role="menuitem" disabled={!!busy} onClick={() => { setOpen(false); run("renew", () => postJson(`/api/brokers/${account.id}/dhan/renew`)); }}>
+            <IconRefresh size={16} />{busy === "renew" ? "Regenerating…" : "Regenerate token"}
+          </button>
+          <button type="button" role="menuitem" disabled={!!busy || !connected} onClick={() => { setOpen(false); run("refresh", () => api(`/api/brokers/${account.id}/dhan?refresh=1`), "Margin refreshed."); }}>
+            <IconRefresh size={16} />Refresh margin
+          </button>
+          {connected
+            ? <button type="button" role="menuitem" className="danger" disabled={!!busy} onClick={disconnect}><IconExit size={16} />Disconnect</button>
+            : <button type="button" role="menuitem" onClick={() => { setOpen(false); openDialog({ kind: "dhanDetails", brokerId: account.id }); }}><IconLink size={16} />Reconnect</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Topbar() {
   const { confirm, toast, loadDashboard, openDialog } = useStore();
   const now = useClock();
@@ -180,6 +248,7 @@ export function Topbar() {
         <time className="hide-sm" dateTime={now.toISOString()}>{clockText(now)} IST</time>
       </div>
       <div className="spacer" />
+      <DhanCard />
       <DataBrokerMenu />
       <OrderBrokerMenu />
       <button type="button" className="btn primary" onClick={() => openDialog({ kind: "manualOrder", row: null })} title="Place a manual order">

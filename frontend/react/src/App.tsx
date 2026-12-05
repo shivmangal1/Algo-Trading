@@ -3,6 +3,7 @@ import { Sidebar } from "./components/Sidebar";
 import { Topbar } from "./components/Topbar";
 import { BookDetails } from "./dialogs/BookDetails";
 import { BrokerDialog } from "./dialogs/BrokerDialog";
+import { DhanDetails } from "./dialogs/DhanDetails";
 import { ManualOrder } from "./dialogs/ManualOrder";
 import { PositionAnalyzer } from "./dialogs/PositionAnalyzer";
 import { StoplossDialog } from "./dialogs/StoplossDialog";
@@ -77,6 +78,7 @@ export function App() {
       {dialog?.kind === "bookDetails" && <BookDetails tab={dialog.tab} rowKey={dialog.key} />}
       {dialog?.kind === "stoploss" && <StoplossDialog row={dialog.row} />}
       {dialog?.kind === "analyzer" && <PositionAnalyzer groupKey={dialog.groupKey} />}
+      {dialog?.kind === "dhanDetails" && <DhanDetails brokerId={dialog.brokerId} />}
     </div>
   );
 }

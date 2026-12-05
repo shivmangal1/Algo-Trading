@@ -2,7 +2,28 @@
 
 export type Scope = "FNO" | "EQUITY";
 export type Mode = "live" | "paper";
-export type BrokerKind = "zerodha" | "kotak";
+export type BrokerKind = "zerodha" | "kotak" | "dhan";
+
+/** Dhan account balances (₹), from Dhan's fund-limit API. */
+export interface DhanFunds {
+  available: number; sodLimit: number; collateral: number; receivable: number; utilized: number; blockedPayout: number; withdrawable: number;
+}
+
+export interface DhanAccount {
+  broker: Broker;
+  clientId?: string;
+  clientName?: string | null;
+  ucc?: string | null;
+  ddpi?: boolean | null;
+  expiryTime?: string | null;
+  expiresInSeconds?: number | null;
+  autoLogin: boolean;
+  connected: boolean;
+  funds?: DhanFunds | null;
+  error?: string | null;
+  checkedAt?: string | null;
+  message?: string;
+}
 
 export interface IndexInfo {
   label: string;
@@ -18,7 +39,7 @@ export interface Broker {
   name: string;
   broker: BrokerKind;
   initialized: boolean;
-  health?: { valid?: boolean; error?: string };
+  health?: { valid?: boolean; error?: string | null; funds?: DhanFunds | null; expiryTime?: string | null; userName?: string | null };
 }
 
 export interface StrategyInstrument {

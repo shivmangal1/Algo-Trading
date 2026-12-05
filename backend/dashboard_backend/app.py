@@ -37,7 +37,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from cryptography.fernet import Fernet
-from flask import Flask, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
 from flask_sqlalchemy import SQLAlchemy
 from kiteconnect import KiteConnect
 import requests
@@ -47,6 +47,7 @@ from indian_time import configure_process_timezone
 from livedatafeed import ZerodhaWebSocketLTPFeed
 from option_chain import ZerodhaOptionChainClient
 from unified_option_chain import enrich_leg_with_calculated_greeks
+from broker.dhan import dhan_client as dhan
 from broker.instrument_master import start_daily_master_scheduler
 from backtest import fetch_historical_candles, run_backtest
 from dashboard_backend.instrument_catalog import InstrumentCatalog, CATEGORY_LABELS
@@ -377,11 +378,15 @@ class Broker(db.Model):
             return {}
 
     def public(self) -> dict[str, Any]:
+        if self.broker == "dhan":
+            initialized = bool(self.credentials.get("accessToken"))
+        else:
+            initialized = bool(self.access_token_enc) if self.broker == "zerodha" else bool(self.credentials_enc)
         return {
             "id": self.id,
             "name": self.name,
             "broker": self.broker,
-            "initialized": bool(self.access_token_enc) if self.broker == "zerodha" else bool(self.credentials_enc),
+            "initialized": initialized,
             "userId": self.zerodha_user_id,
             "initializedAt": _iso(self.initialized_at),
             "createdAt": _iso(self.created_at),
@@ -1605,6 +1610,8 @@ def _broker_health(broker: Broker) -> dict[str, Any]:
         with broker_health_lock:
             broker_health[broker.id] = result
         return {key: value for key, value in result.items() if key != "checkedEpoch"}
+    if broker.broker == "dhan":
+        return _dhan_health(broker)
     if broker.broker != "zerodha":
         return {"valid": False, "checkedAt": None, "error": "Unsupported broker", "userName": None}
     if not broker.access_token_enc:
@@ -1812,12 +1819,21 @@ def add_broker():
     payload = request.get_json(silent=True) or {}
     name = str(payload.get("name") or "").strip()
     broker_type = str(payload.get("broker") or "zerodha").strip().lower()
-    if broker_type not in {"zerodha", "kotak"}:
+    if broker_type not in {"zerodha", "kotak", "dhan"}:
         return jsonify({"error": "Unsupported broker"}), 400
     if not name:
         return jsonify({"error": "Profile name is required"}), 400
 
-    if broker_type == "zerodha":
+    if broker_type == "dhan":
+        credentials, error = _dhan_credentials_from_payload(payload)
+        if error:
+            return jsonify({"error": error}), 400
+        broker = Broker(
+            name=name, broker="dhan",
+            api_key_enc=_encrypt(credentials["clientId"]), secret_key_enc=_encrypt("dhan"),
+            credentials_enc=_encrypt(json.dumps(credentials)), initialized_at=datetime.now(),
+        )
+    elif broker_type == "zerodha":
         api_key = str(payload.get("apiKey") or "").strip()
         secret_key = str(payload.get("secretKey") or "").strip()
         if not api_key or not secret_key:
@@ -1973,6 +1989,198 @@ def delete_broker(broker_id: int):
     with broker_health_lock:
         broker_health.pop(broker_id, None)
     return jsonify({"ok": True})
+
+
+# ------------------------------------------------------------------ Dhan account (margin, token)
+# Credentials (encrypted): clientId, accessToken (24-hour JWT), expiryTime, optional pin + totpSecret
+# for automatic daily login, and the account name/UCC/DDPI Dhan reports. Nothing here places orders.
+
+DHAN_HEALTH_TTL = 60
+DHAN_RENEW_BEFORE_SECONDS = 2 * 3600       # renew an active token when it has less than 2 hours left
+
+
+def _dhan_expiry_seconds(credentials: dict[str, Any]) -> float | None:
+    """Seconds until the saved token expires (negative = expired), or None when unknown."""
+    raw = credentials.get("expiryTime") or dhan.token_expiry(str(credentials.get("accessToken") or ""))
+    if not raw:
+        return None
+    try:
+        expiry = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=EXCHANGE_TZ)      # Dhan writes local (IST) times without an offset
+    return (expiry - datetime.now(EXCHANGE_TZ)).total_seconds()
+
+
+def _dhan_save(broker: Broker, credentials: dict[str, Any]) -> None:
+    broker.credentials_enc = _encrypt(json.dumps(credentials))
+    broker.initialized_at = datetime.now()
+    db.session.commit()
+    with broker_health_lock:
+        broker_health.pop(broker.id, None)
+
+
+def _dhan_apply_token(credentials: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    credentials = {**credentials, "accessToken": result["accessToken"], "expiryTime": result.get("expiryTime")}
+    for key in ("clientName", "ucc"):
+        if result.get(key):
+            credentials[key] = result[key]
+    if result.get("ddpi") is not None:
+        credentials["ddpi"] = result["ddpi"]
+    credentials.pop("disconnected", None)
+    return credentials
+
+
+def _dhan_new_token(credentials: dict[str, Any]) -> dict[str, Any]:
+    """Renew the active token, or log in again with the saved PIN + TOTP when it has expired."""
+    token = str(credentials.get("accessToken") or "")
+    left = _dhan_expiry_seconds(credentials) if token else None
+    if token and (left is None or left > 60):
+        try:
+            return _dhan_apply_token(credentials, dhan.renew_token(token, credentials["clientId"]))
+        except (dhan.DhanError, requests.RequestException):
+            if not (credentials.get("pin") and credentials.get("totpSecret")):
+                raise
+    if credentials.get("pin") and credentials.get("totpSecret"):
+        result = dhan.generate_token(credentials["clientId"], credentials["pin"], _totp_now(credentials["totpSecret"]))
+        return _dhan_apply_token(credentials, result)
+    raise dhan.DhanError(("The access token has expired." if token else "There is no access token.")
+                         + " Paste a new token from web.dhan.co, or save your PIN and TOTP secret for automatic login.")
+
+
+def _dhan_credentials_from_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    token = str(payload.get("accessToken") or "").strip()
+    credentials: dict[str, Any] = {
+        "clientId": str(payload.get("clientId") or "").strip() or (dhan.token_client_id(token) or ""),
+        "accessToken": token,
+        "expiryTime": dhan.token_expiry(token) if token else None,
+        "pin": str(payload.get("pin") or "").strip(),
+        "totpSecret": str(payload.get("totpSecret") or "").strip().replace(" ", ""),
+    }
+    if not credentials["clientId"]:
+        return {}, "Dhan client ID is required"
+    if not token and not (credentials["pin"] and credentials["totpSecret"]):
+        return {}, "Paste an access token, or give your PIN and TOTP secret"
+    try:
+        if not token:
+            credentials = _dhan_apply_token(credentials, dhan.generate_token(
+                credentials["clientId"], credentials["pin"], _totp_now(credentials["totpSecret"])))
+        dhan.fund_limit(credentials["accessToken"])        # proves the token works
+    except (dhan.DhanError, ValueError) as exc:
+        return {}, f"Dhan connection failed: {exc}"
+    except requests.RequestException as exc:
+        return {}, f"Could not reach Dhan: {exc}"
+    return credentials, None
+
+
+def _dhan_health(broker: Broker, force: bool = False) -> dict[str, Any]:
+    """Connection state plus margin, cached for a minute. Renews the token when it is about to expire."""
+    now = time.time()
+    with broker_health_lock:
+        cached = broker_health.get(broker.id)
+        if cached and not force and now - cached["checkedEpoch"] < DHAN_HEALTH_TTL:
+            return {key: value for key, value in cached.items() if key != "checkedEpoch"}
+    credentials = broker.credentials
+    base = {"checkedAt": datetime.now().isoformat(timespec="seconds"), "userName": credentials.get("clientName") or None}
+    if credentials.get("disconnected") or not credentials.get("accessToken"):
+        return {**base, "valid": False, "error": "Disconnected", "funds": None, "expiryTime": None}
+    try:
+        left = _dhan_expiry_seconds(credentials)
+        if left is not None and left < DHAN_RENEW_BEFORE_SECONDS:
+            try:
+                credentials = _dhan_new_token(credentials)
+                _dhan_save(broker, credentials)
+            except (dhan.DhanError, requests.RequestException):
+                if left <= 0:
+                    raise
+        funds = dhan.fund_limit(credentials["accessToken"])
+        result = {**base, "valid": True, "error": None, "funds": funds, "expiryTime": credentials.get("expiryTime")}
+    except (dhan.DhanError, requests.RequestException, ValueError) as exc:
+        result = {**base, "valid": False, "error": str(exc), "funds": None, "expiryTime": credentials.get("expiryTime")}
+    with broker_health_lock:
+        broker_health[broker.id] = {**result, "checkedEpoch": now}
+    return result
+
+
+def _dhan_broker_or_404(broker_id: int) -> Broker:
+    broker = db.get_or_404(Broker, broker_id)
+    if broker.broker != "dhan":
+        abort(404)
+    return broker
+
+
+def _dhan_details(broker: Broker, health: dict[str, Any]) -> dict[str, Any]:
+    credentials = broker.credentials
+    left = _dhan_expiry_seconds(credentials) if credentials.get("accessToken") else None
+    return {
+        "broker": {**broker.public(), "initialized": bool(health.get("valid"))},
+        "clientId": credentials.get("clientId"),
+        "clientName": credentials.get("clientName"),
+        "ucc": credentials.get("ucc"),
+        "ddpi": credentials.get("ddpi"),
+        "expiryTime": credentials.get("expiryTime"),
+        "expiresInSeconds": round(left) if left is not None else None,
+        "autoLogin": bool(credentials.get("pin") and credentials.get("totpSecret")),
+        "connected": bool(health.get("valid")),
+        "funds": health.get("funds"),
+        "error": health.get("error"),
+        "checkedAt": health.get("checkedAt"),
+    }
+
+
+@app.get("/api/brokers/<int:broker_id>/dhan")
+@login_required
+def dhan_account(broker_id: int):
+    broker = _dhan_broker_or_404(broker_id)
+    health = _dhan_health(broker, force=request.args.get("refresh") == "1")
+    return jsonify(_dhan_details(broker, health))
+
+
+@app.post("/api/brokers/<int:broker_id>/dhan/renew")
+@login_required
+def dhan_renew(broker_id: int):
+    broker = _dhan_broker_or_404(broker_id)
+    try:
+        credentials = _dhan_new_token({**broker.credentials, "disconnected": False})
+    except (dhan.DhanError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    except requests.RequestException as exc:
+        return jsonify({"error": f"Could not reach Dhan: {exc}"}), 502
+    _dhan_save(broker, credentials)
+    return jsonify({**_dhan_details(broker, _dhan_health(broker, force=True)), "message": "Dhan token regenerated for 24 hours."})
+
+
+@app.post("/api/brokers/<int:broker_id>/dhan/token")
+@login_required
+def dhan_set_token(broker_id: int):
+    broker = _dhan_broker_or_404(broker_id)
+    token = str((request.get_json(silent=True) or {}).get("accessToken") or "").strip()
+    if not token:
+        return jsonify({"error": "Paste the access token from web.dhan.co"}), 400
+    owner = dhan.token_client_id(token)
+    if owner and owner != broker.credentials.get("clientId"):
+        return jsonify({"error": f"This token belongs to Dhan client {owner}, not {broker.credentials.get('clientId')}"}), 400
+    try:
+        dhan.fund_limit(token)
+    except dhan.DhanError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except requests.RequestException as exc:
+        return jsonify({"error": f"Could not reach Dhan: {exc}"}), 502
+    credentials = {**broker.credentials, "accessToken": token, "expiryTime": dhan.token_expiry(token)}
+    credentials.pop("disconnected", None)
+    _dhan_save(broker, credentials)
+    return jsonify({**_dhan_details(broker, _dhan_health(broker, force=True)), "message": "Dhan connected."})
+
+
+@app.post("/api/brokers/<int:broker_id>/dhan/disconnect")
+@login_required
+def dhan_disconnect(broker_id: int):
+    """Forget the access token (and stop automatic login). The client ID stays so reconnecting is one paste."""
+    broker = _dhan_broker_or_404(broker_id)
+    credentials = {**broker.credentials, "accessToken": "", "expiryTime": None, "disconnected": True}
+    _dhan_save(broker, credentials)
+    return jsonify({**_dhan_details(broker, _dhan_health(broker, force=True)), "message": "Dhan disconnected."})
 
 
 @app.get("/brokers/<int:broker_id>/initialize")
