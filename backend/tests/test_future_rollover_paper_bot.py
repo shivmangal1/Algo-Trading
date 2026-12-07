@@ -70,8 +70,12 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(bot.pick_by_premium(traded, (180, 200))[0]["strike"], "26100")   # traded today wins
         self.assertEqual(bot.pick_by_premium(traded[:1], (180, 200))[0]["strike"], "26050")  # none traded yet
 
-    def test_futures_triggers_add_basis(self):
-        self.assertEqual(bot.futures_triggers(25200, 26400, 25700, 25845, 26016), (25345, 26716))
+    def test_exit_levels(self):
+        self.assertEqual(bot.exit_levels(190, bot.STOP_PCT, bot.TARGET_PCT), (256.5, 104.5))
+        self.assertEqual(bot.exit_reason(256.5, 256.5, 104.5), "STOP")
+        self.assertEqual(bot.exit_reason(104.5, 256.5, 104.5), "TARGET")
+        self.assertIsNone(bot.exit_reason(180, 256.5, 104.5))
+        self.assertIsNone(bot.exit_reason(0, 256.5, 104.5))       # no price: no exit
 
 
 class SimulatedWeekTests(unittest.TestCase):
@@ -95,40 +99,41 @@ class SimulatedWeekTests(unittest.TestCase):
         self.assertEqual(roles["SHORT_FAR"].expiry, "2027-01-25")
         self.assertEqual(roles["SELL_CE"].expiry, "2026-12-15")   # 8 Dec skipped
         self.assertEqual(roles["BUY_CE"].expiry, "2026-12-22")
-        self.assertEqual(roles["SELL_PE"].qty, 130)               # 2 lots
+        self.assertEqual(roles["SELL_PE"].qty, 260)               # 4 lots
         self.assertEqual(roles["BUY_PE"].qty, 65)                 # 1 lot
-        self.assertTrue(179.5 <= roles["SELL_CE"].entry <= 200)   # picked by LTP, filled at bid
-        self.assertTrue(150 <= roles["BUY_PE"].entry <= 160.5)    # picked by LTP, filled at ask
+        self.assertTrue(179.5 <= roles["SELL_CE"].entry <= 190)   # picked by LTP, filled at bid
+        self.assertTrue(160 <= roles["BUY_PE"].entry <= 172)      # nearest 160-170 by LTP (fake chain has none inside), filled at ask
         week = state.week
-        self.assertAlmostEqual(week.be_low, roles["SELL_PE"].strike - week.credit, places=2)
-        self.assertAlmostEqual(week.low_trigger, week.be_low + (25840 - 25700), places=2)
+        self.assertAlmostEqual(week.pe_stop, round(roles["SELL_PE"].entry * 1.35, 2), places=2)
+        self.assertAlmostEqual(week.ce_target, round(roles["SELL_CE"].entry * 0.55, 2), places=2)
         self.paper.step(date(2026, 12, 7))                         # same week: no second entry
         self.assertEqual(len(state.legs), 6)
 
-    def test_stop_reentry_and_adjustment(self):
+    def test_sold_stop_and_target_close_two_lots(self):
         self.paper.step(date(2026, 12, 7))
-        week, pair = self.paper.state.week, self.paper.state.pair
-        self.kite.futures["2026-12-29"] = week.low_trigger - 5
+        week = self.paper.state.week
+        sold_put, sold_call = self.paper._leg("SELL_PE"), self.paper._leg("SELL_CE")
+
+        self.kite.override[sold_put.symbol] = week.pe_stop + 1          # put up 35%: stop-loss
+        self.kite.override[sold_call.symbol] = week.ce_target - 1       # call down 45%: target
         self.paper.poll()
-        self.assertIsNone(self.paper._leg("LONG_NEAR"))
-        self.assertEqual(pair.stopped, ["LONG_NEAR"])
-        self.kite.futures["2026-12-29"] = week.low_trigger + 10    # inside the 30-point buffer
+        self.assertEqual((week.pe_exit, week.ce_exit), ("STOP", "TARGET"))
+        self.assertEqual(self.paper._leg("SELL_PE").qty, 130)          # 2 of 4 lots left
+        self.assertEqual(self.paper._leg("SELL_CE").qty, 130)
+
+        self.kite.override[sold_put.symbol] = week.pe_stop * 2          # once per side a week
         self.paper.poll()
-        self.assertIsNone(self.paper._leg("LONG_NEAR"))
-        self.kite.futures["2026-12-29"] = week.low_trigger + 31
+        self.assertEqual(self.paper._leg("SELL_PE").qty, 130)
+        roles = sorted(leg.role for leg in self.paper.state.legs)
+        self.assertEqual(roles, ["BUY_CE", "BUY_PE", "LONG_NEAR", "SELL_CE", "SELL_PE", "SHORT_FAR"])
+
+    def test_futures_have_no_stop(self):
+        self.paper.step(date(2026, 12, 7))
+        self.kite.futures["2026-12-29"] = 20000.0                        # a crash
+        self.kite.futures["2027-01-25"] = 20100.0
         self.paper.poll()
         self.assertIsNotNone(self.paper._leg("LONG_NEAR"))
-        self.assertEqual(pair.stopped, [])
-
-        sold_put = self.paper._leg("SELL_PE")
-        self.kite.override[sold_put.symbol] = 99.0
-        self.paper.poll()
-        adjust = self.paper._leg("ADJUST_PE")
-        self.assertIsNotNone(adjust)
-        self.assertEqual((adjust.expiry, adjust.qty, adjust.side), ("2026-12-15", 65, 1))
-        self.assertTrue(week.adjusted_put)
-        self.paper.poll()                                          # once per side per week
-        self.assertEqual(sum(leg.role == "ADJUST_PE" for leg in self.paper.state.legs), 1)
+        self.assertIsNotNone(self.paper._leg("SHORT_FAR"))
 
     def test_next_monday_and_futures_roll(self):
         self.paper.step(date(2026, 12, 7))

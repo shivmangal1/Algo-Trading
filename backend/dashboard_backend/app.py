@@ -52,6 +52,7 @@ from broker.instrument_master import start_daily_master_scheduler
 from backtest import fetch_historical_candles, run_backtest
 from dashboard_backend.instrument_catalog import InstrumentCatalog, CATEGORY_LABELS
 from dashboard_backend.book_timing import book_timestamp
+from dashboard_backend.paper_record import RecordSource, build_record
 from dashboard_backend.zerodha_login import login_redirect, callback_broker_id, clear_login_cookie
 from networking import build_user_requests_session as _build_user_requests_session, configure_kite_client
 
@@ -3475,6 +3476,31 @@ def paper_bot_files(bot: str):
         "log": log_lines,
         "schedule": _paper_bot_schedule(bot),
     })
+
+
+# The backtest run that matches each bot's current rules, and how its P&L is grouped.
+PAPER_BOT_RECORDS = {
+    "trishul": RecordSource(
+        capital=300000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "trishul_nifty" / "base",
+        periods_file="cycles.csv", period_pnl="cycle_pnl", period_name="monthly cycle",
+        paper_dir=PAPER_BOT_DIRS["trishul"],
+    ),
+    "future-rollover": RecordSource(
+        capital=1500000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "future_rollover" / "sl35_tgt45",
+        periods_file="weekly.csv", period_pnl="week_pnl", period_name="week",
+        paper_dir=PAPER_BOT_DIRS["future-rollover"],
+    ),
+}
+
+
+@app.get("/api/paper-bot/<bot>/record")
+@login_required
+def paper_bot_record(bot: str):
+    """Backtest + paper-trading record of a bot: equity curve, months, win rate, drawdown, trailing returns."""
+    source = PAPER_BOT_RECORDS.get(bot)
+    if source is None:
+        return jsonify({"error": "Unknown paper bot"}), 404
+    return jsonify(build_record(source))
 
 
 @app.post("/api/scanner/run")

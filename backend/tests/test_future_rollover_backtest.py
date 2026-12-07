@@ -58,8 +58,11 @@ class PremiumPickTests(unittest.TestCase):
         strike, _ = bt.pick_by_premium(self.chain(), self.EXP, "CE", (150, 160), spot=25690)
         self.assertEqual(strike, 25950.0)  # nearest to the band among traded strikes
 
-    def test_breakevens(self):
-        self.assertEqual(bt.breakevens(25650, 25950, 450), (25200, 26400))
+    def test_exit_levels(self):
+        self.assertEqual(bt.exit_levels(190, 0.35, 0.45), (256.5, 104.5))
+        self.assertEqual(bt.exit_reason(260, 256.5, 104.5), "STOP")
+        self.assertEqual(bt.exit_reason(100, 256.5, 104.5), "TARGET")
+        self.assertIsNone(bt.exit_reason(190, 256.5, 104.5))
 
 
 if __name__ == "__main__":

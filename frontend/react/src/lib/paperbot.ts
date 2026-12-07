@@ -7,9 +7,9 @@ export interface Leg { role: string; symbol: string; kind: string; strike: numbe
 export interface Cycle { cycle_id: string; start: string; expiry: string; direction: string; spot: number; ema: number; future_entry: number; sold_premium: number; stop: number; stop_hit: string; notes: string[] }
 export interface Week {
   key: string; start: string; sell_expiry: string; buy_expiry: string; sold_ce: number; sold_pe: number; bought_ce: number; bought_pe: number;
-  credit: number; be_low: number; be_high: number; low_trigger: number; high_trigger: number; adjusted_put: boolean; adjusted_call: boolean; events: string[];
+  credit: number; ce_stop: number; ce_target: number; pe_stop: number; pe_target: number; ce_exit: "" | "STOP" | "TARGET"; pe_exit: "" | "STOP" | "TARGET"; events: string[];
 }
-export interface Pair { near_symbol: string; near_expiry: string; far_symbol: string; far_expiry: string; stopped: string[] }
+export interface Pair { near_symbol: string; near_expiry: string; far_symbol: string; far_expiry: string }
 export interface BotState {
   capital: number; realized: number; costs: number; legs: Leg[]; started: string; saved_at?: string;
   cycle?: Cycle | null; week?: Week | null; pair?: Pair | null; last_roll_month?: string | null;
@@ -21,9 +21,30 @@ export interface BotData { state: BotState | null; live: Live | null; daily: Row
 
 export const LOT_SIZE = 65;
 
-export const BOTS: Record<BotId, { name: string; short: string; style: string; capital: number; folder: string; steps: string[] }> = {
+export interface BotProfile {
+  name: string; short: string; style: string; capital: number; folder: string; steps: string[];
+  mark: string;                       // one or two letters for the card icon
+  instruments: string[]; direction: "Neutral" | "Directional"; kind: string; cadence: string;
+  summary: string;                    // one line, for the card
+  description: string;                // a short paragraph, for the detail page
+  builtFor: { title: string; points: string[] };
+  struggles: { title: string; points: string[] };
+  risks: string[];
+}
+
+export const BOTS: Record<BotId, BotProfile> = {
   trishul: {
     name: "Trishul (NIFTY)", short: "Trishul", style: "Monthly swing · trend following", capital: 300000, folder: "trishul_nifty",
+    mark: "T", instruments: ["NIFTY"], direction: "Directional", kind: "Futures + option selling", cadence: "Monthly, on the 15th",
+    summary: "Rides NIFTY's monthly trend with a future, a sold at-the-money option and cheap hedges.",
+    description: "Once a month it reads NIFTY against its daily 50 EMA and takes a side: long above, short below. The future carries the trend, the sold option collects time decay, and two cheap options cap the tail. If the trend fails, one stop-loss turns the position into a hedged short straddle until the next rollover.",
+    builtFor: { title: "Months that keep one direction", points: ["NIFTY stays on one side of its 50 EMA for the month", "Moves are steady rather than sudden", "Volatility stays calm after entry"] },
+    struggles: { title: "Reversals and choppy months", points: ["The trend turns soon after the 15th", "NIFTY keeps crossing its 50 EMA", "A gap open jumps straight past the stop"] },
+    risks: [
+      "After the stop-loss, the short straddle has no second stop until the next rollover.",
+      "A gap open can fill far beyond the stop-loss price.",
+      "Positions are held for a month, through overnight news and events.",
+    ],
     steps: [
       "Every month on the 15th at 9:30, it checks NIFTY against its daily 50 EMA.",
       "Above the EMA it goes LONG: buys the NIFTY future and sells an at-the-money call. Below, it goes SHORT: sells the future and sells an at-the-money put.",
@@ -34,13 +55,22 @@ export const BOTS: Record<BotId, { name: string; short: string; style: string; c
     ],
   },
   "future-rollover": {
-    name: "Future Rollover (NIFTY)", short: "Future Rollover", style: "Weekly income · monthly futures calendar", capital: 500000, folder: "future_rollover",
+    name: "Future Rollover (NIFTY)", short: "Future Rollover", style: "Weekly income · monthly futures calendar", capital: 1500000, folder: "future_rollover",
+    mark: "FR", instruments: ["NIFTY"], direction: "Neutral", kind: "Option selling + futures calendar", cadence: "Weekly, every Monday",
+    summary: "Sells next week's NIFTY options for decay and earns the shrinking gap between two futures.",
+    description: "Every Monday it sells 4 lots of next week's call and put and buys 1 lot of the week after as a hedge. Half of each sold side exits at a 35% stop-loss or a 45% target. Underneath, a long near-month and short next-month future earn the premium gap as it narrows into expiry.",
+    builtFor: { title: "Quiet, range-bound weeks", points: ["NIFTY stays inside a range through the week", "Volatility is steady or falling", "The next-month futures premium shrinks into expiry"] },
+    struggles: { title: "Big one-way weeks", points: ["A strong trend runs through one sold side", "Volatility spikes without much movement", "Gap opens beyond the 35% stop-loss"] },
+    risks: [
+      "2 of the 4 sold lots on each side have no stop-loss until the Monday roll.",
+      "The futures calendar does not protect the options in a big move.",
+      "4 sold lots per side need a lot of margin, and a volatility spike can hit both sides.",
+    ],
     steps: [
-      "Futures calendar: buys 1 lot of this month's NIFTY future and sells 1 lot of next month's. Rolled on expiry day at 3:00 pm.",
-      "Every Monday at 9:30 it sells 2 lots of next week's call and put (priced ₹180–200) and buys 1 lot of the week after (₹150–160).",
-      "Breakevens: sold put minus the credit, sold call plus the credit. If NIFTY reaches one, the matching future is closed to limit the loss.",
-      "A closed future is opened again when the market comes back 30 points.",
-      "When a sold option falls to ₹100, it buys one more option at ₹90–99 on that side to lock in the gain.",
+      "Futures calendar: buys 1 lot of this month's NIFTY future and sells 1 lot of next month's. No stop-loss. Rolled on expiry day at 3:00 pm.",
+      "Every Monday at 9:30 it sells 4 lots of next week's call and put (priced ₹180–190) and buys 1 lot of the week after (₹160–170).",
+      "On each sold side, 2 of the 4 lots are bought back if the option rises 35% (stop-loss) or falls 45% (target), once a week.",
+      "The other 2 sold lots, the bought options and the futures have no stop-loss.",
       "Last week's options are closed every Monday and the new week is opened.",
     ],
   },
@@ -179,13 +209,63 @@ export function tradeEvents(trades: Row[]): TradeEvent[] {
     let title = "Position opened";
     let tone: TradeEvent["tone"] = "accent";
     if (has(/^STOP/)) { title = "Stop-loss hit"; tone = "bad"; }
+    else if (has(/^SOLD_STOP_/)) { title = "Sold option stop-loss (+35%): 2 lots bought back"; tone = "bad"; }
+    else if (has(/^SOLD_TARGET_/)) { title = "Sold option target (−45%): 2 lots bought back"; tone = "good"; }
     else if (has(/^ROLLOVER$/)) { title = "Monthly rollover: old position closed, new one opened"; tone = "accent"; }
     else if (has(/^WEEKLY_ROLL$/)) { title = "Weekly roll: last week's options closed, new week opened"; tone = "accent"; }
     else if (has(/^MONTHLY_ROLL$/)) { title = "Futures rolled to the next month"; tone = "accent"; }
-    else if (has(/^ADJUST_/)) { title = "₹100 adjustment: extra option bought to lock in gains"; tone = "good"; }
     else if (has(/^HEDGE40_|^STRADDLE_/)) { title = "Stop follow-up: straddle sold with 40% hedges"; tone = "warn"; }
-    else if (rows.length === 1 && has(/^(LONG_NEAR|SHORT_FAR)$/)) { title = "Future re-entered after the market came back"; tone = "good"; }
     const pnl = rows.reduce((sum, row) => sum + Number(row.realized_pnl || 0), 0);
     return { key: `${rows[0].time}-${index}`, at: parseIst(rows[0].time), title, tone, rows, pnl };
   }).reverse();
 }
+
+// ---------------------------------------------------------------- track record (backtest + paper)
+
+export interface RecordPoint { date: string; pnl: number; phase: "backtest" | "paper" }
+export interface RecordMonth { month: string; pnl: number; pct: number; paper: boolean }
+export interface BotRecord {
+  capital: number; available: boolean; run: string; curve: RecordPoint[]; paper_start: string | null;
+  backtest: { start: string | null; end: string | null; pnl: number; pct: number; costs: number | null };
+  paper: { start: string | null; end: string | null; days: number; pnl: number; pct: number };
+  total: { pnl: number; pct: number };
+  trailing: { "6m": number | null; "1y": number | null; "2y": number | null };
+  periods: { name: string; count: number; wins: number; win_rate: number | null; profit_factor: number | null; avg_win: number | null; avg_loss: number | null; best: number | null; worst: number | null };
+  max_drawdown: { pnl: number; pct: number; peak: string | null; trough: string | null };
+  months: RecordMonth[];
+  month_stats: { count: number; positive: number; best: RecordMonth | null; worst: RecordMonth | null };
+}
+
+export interface RiskLevel { label: "Low risk" | "Medium risk" | "High risk"; tone: "good" | "warn" | "bad" }
+
+/** Risk from the deepest fall as a share of capital: under 15% low, under 30% medium, else high. */
+export function riskLevel(drawdownPct: number | null | undefined): RiskLevel | null {
+  if (drawdownPct == null) return null;
+  const depth = Math.abs(drawdownPct);
+  if (depth < 15) return { label: "Low risk", tone: "good" };
+  if (depth < 30) return { label: "Medium risk", tone: "warn" };
+  return { label: "High risk", tone: "bad" };
+}
+
+export const MONTH_NAMES = MONTHS;
+
+/** "2026-03" -> "Mar 2026"; "2026-03-02" -> "2 Mar 2026". */
+export function monthLabel(value: string | null | undefined): string {
+  if (!value) return "—";
+  const [year, month, day] = value.split("-");
+  const name = MONTHS[Number(month) - 1] || month;
+  return day ? `${Number(day)} ${name} ${year}` : `${name} ${year}`;
+}
+
+/** Signed percent with a real minus sign: +16.0%, −47.7%. */
+export function signedPercent(value: number | null | undefined, digits = 1): string {
+  if (value == null) return "—";
+  return `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(digits)}%`;
+}
+
+/** Rupees without paise: ₹2,38,618. */
+export const rupees = (value: number | null | undefined) =>
+  value == null ? "—" : `₹${Math.round(Math.abs(value)).toLocaleString("en-IN")}`;
+
+export const signedRupees = (value: number | null | undefined) =>
+  value == null ? "—" : `${value > 0 ? "+" : value < 0 ? "−" : ""}${rupees(value)}`;

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { EquityChart, type EquityPoint } from "../components/EquityChart";
-import { IconLink, IconRefresh } from "../components/icons";
+import { IconChevronLeft, IconLink, IconRefresh } from "../components/icons";
+import { MonthGrid } from "../components/MonthGrid";
+import { RecordChart } from "../components/RecordChart";
 import { Alert, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { marketNumber, marketSession, money, pnlTone, signedMoney } from "../lib/format";
 import {
-  BOTS, ago, botStatus, dayLabel, legPnl, lots, nextMonday, nextRollover, nextSession, parseIst, prettySymbol, timeLabel, tradeEvents,
-  type BotData, type BotId, type Leg, type Status,
+  BOTS, ago, botStatus, dayLabel, legPnl, lots, monthLabel, nextMonday, nextRollover, nextSession, parseIst, prettySymbol, riskLevel,
+  rupees, signedPercent, signedRupees, timeLabel, tradeEvents,
+  type BotData, type BotId, type BotRecord, type Leg, type Status,
 } from "../lib/paperbot";
 import { useStore } from "../state/store";
 
@@ -85,32 +88,6 @@ function Readiness({ all }: { all: Partial<Record<BotId, BotData>> }) {
   );
 }
 
-function BotCard({ id, data, selected, onSelect }: { id: BotId; data?: BotData; selected: boolean; onSelect: () => void }) {
-  const bot = BOTS[id];
-  const money_ = account(id, data);
-  const status = data ? botStatus(data) : null;
-  return (
-    <button type="button" className="card pb-bot" aria-pressed={selected} onClick={onSelect}>
-      <div className="pb-bot-head">
-        <div>
-          <strong>{bot.name}</strong>
-          <small>{bot.style}</small>
-        </div>
-        {status ? <StatusPill status={status} /> : <Spinner />}
-      </div>
-      <div className="pb-bot-value">
-        <span className={`num ${pnlTone(money_.change)}`}>{money(money_.equity)}</span>
-        <span className={`pb-chip ${pnlTone(money_.change)}`}>{percent(money_.returnPct)}</span>
-      </div>
-      <div className="pb-bot-meta">
-        <span>Started with {money(money_.capital)}</span>
-        <span>Open P&amp;L <b className={pnlTone(money_.open)}>{signedMoney(money_.open)}</b></span>
-      </div>
-      <div className="pb-bot-next">{nextStep(id, data)}</div>
-    </button>
-  );
-}
-
 // ---------------------------------------------------------------- "right now"
 
 /** Where the market is against the stop(s): a track with danger zones, the stops and a live marker. */
@@ -176,27 +153,36 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
     }
   } else {
     const week = state?.week;
-    const pair = state?.pair;
     if (!week) {
       headline = <>No position yet. The first trade is on <b>{dayLabel(nextSession(), true)}</b> at 9:30.</>;
       body = <>It opens the futures calendar and the first weekly option position together.</>;
     } else {
-      const stopped = pair?.stopped || [];
-      const live = spot || 0;
-      const toLow = live - week.be_low, toHigh = week.be_high - live;
-      headline = live
-        ? <>NIFTY is <b>{points(toLow)}</b> above the lower breakeven and <b>{points(toHigh)}</b> below the upper one.</>
-        : <>Holding week {week.key}: options sold for the {dayLabel(parseIst(week.sell_expiry))} expiry.</>;
+      const sides = (["CE", "PE"] as const).map(kind => {
+        const lower = kind === "CE" ? "ce" : "pe";
+        return {
+          kind, name: kind === "CE" ? "call" : "put",
+          leg: state!.legs.find(leg => leg.role === `SELL_${kind}`),
+          stop: week[`${lower}_stop`], target: week[`${lower}_target`], exit: week[`${lower}_exit`],
+        };
+      });
+      const done = sides.filter(side => side.exit);
+      headline = done.length
+        ? <>{done.map(side => <span key={side.kind}>The sold {side.name} hit its <b className={side.exit === "STOP" ? "negative" : "positive"}>{side.exit === "STOP" ? "stop-loss" : "target"}</b>; 2 lots were bought back. </span>)}</>
+        : <>Holding week {week.key}: watching the 35% stop-loss and 45% target on 2 lots of each sold side.</>;
       body = (
         <>
-          Sold {week.sold_pe} put and {week.sold_ce} call ({dayLabel(parseIst(week.sell_expiry))}) for a net credit of {marketNumber(week.credit)} points.
-          {" "}{stopped.length
-            ? <b className="negative">{stopped.map(role => role === "LONG_NEAR" ? "The long near-month future" : "The short next-month future").join(" and ")} was closed by its stop. It reopens if the market comes back 30 points.</b>
-            : "Both futures are open; a future closes only if NIFTY reaches a breakeven."}
-          {week.adjusted_put || week.adjusted_call ? <> ₹100 adjustment done on the {[week.adjusted_put && "put", week.adjusted_call && "call"].filter(Boolean).join(" and ")} side.</> : null}
+          Sold 4 lots each of the {week.sold_pe} put and {week.sold_ce} call ({dayLabel(parseIst(week.sell_expiry))}) for a net premium of {marketNumber(week.credit)} points.
+          {" "}The other 2 sold lots, the bought options and the futures have no stop-loss; everything rolls on Monday.
         </>
       );
-      if (live) meter = <RangeMeter value={live} valueLabel="NIFTY" low={week.be_low} lowLabel="Lower stop" high={week.be_high} highLabel="Upper stop" />;
+      meter = (
+        <>
+          {sides.filter(side => side.leg && !side.exit).map(side => (
+            <RangeMeter key={side.kind} value={side.leg!.last} valueLabel={`Sold ${side.name}`}
+              low={side.target} lowLabel="Target" high={side.stop} highLabel="Stop-loss" entry={side.leg!.entry} />
+          ))}
+        </>
+      );
     }
   }
 
@@ -356,15 +342,271 @@ function Rules({ id, data }: { id: BotId; data: BotData }) {
   );
 }
 
+// ---------------------------------------------------------------- routing: #/paperbot, #/paperbot/<id>, #/paperbot/<id>/live
+
+type Tab = "strategy" | "live";
+
+function readRoute(): { id: BotId | null; tab: Tab } {
+  const parts = location.hash.replace(/^#\/?/, "").split("/");
+  const id = parts[1] && parts[1] in BOTS ? parts[1] as BotId : null;
+  return { id, tab: parts[2] === "live" ? "live" : "strategy" };
+}
+
+function useBotRoute() {
+  const [route, setRoute] = useState(readRoute);
+  useEffect(() => {
+    const onHash = () => setRoute(readRoute());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return route;
+}
+
+// ---------------------------------------------------------------- catalog
+
+function Tags({ id, record, data }: { id: BotId; record?: BotRecord; data?: BotData }) {
+  const bot = BOTS[id];
+  const risk = riskLevel(record?.max_drawdown.pct);
+  const status = data ? botStatus(data) : null;
+  return (
+    <div className="bc-tags">
+      {bot.instruments.map(name => <span key={name} className="bc-tag outline">{name}</span>)}
+      <span className="bc-tag">{bot.direction}</span>
+      <span className="bc-tag">{bot.cadence}</span>
+      {risk ? <span className={`bc-tag ${risk.tone}`} title="From the deepest fall in the record, as a share of capital">{risk.label}</span> : null}
+      {status ? <StatusPill status={status} /> : null}
+    </div>
+  );
+}
+
+function BotCard({ id, data, record }: { id: BotId; data?: BotData; record?: BotRecord }) {
+  const bot = BOTS[id];
+  const acct = account(id, data);
+  const year = record?.trailing["1y"];
+  return (
+    <article className="card bc">
+      <div className="bc-in">
+      <header className="bc-head">
+        <span className="bc-mark" aria-hidden="true">{bot.mark}</span>
+        <div className="bc-title"><h2>{bot.name}</h2><small>{bot.kind}</small></div>
+        <div className="bc-capital"><small>Paper capital</small><b className="num">{rupees(bot.capital)}</b></div>
+      </header>
+      <Tags id={id} record={record} data={data} />
+      <p className="bc-summary">{bot.summary}</p>
+      <dl className="bc-stats">
+        <div><dt>Win rate</dt><dd className="num">{record?.periods.win_rate != null ? `${record.periods.win_rate.toFixed(1)}%` : "—"}</dd></div>
+        <div><dt>1-year return</dt><dd className={`num ${pnlTone(year)}`}>{signedPercent(year)}</dd></div>
+        <div><dt>Max drawdown</dt><dd className="num">{record ? `${Math.abs(record.max_drawdown.pct).toFixed(1)}%` : "—"}</dd></div>
+      </dl>
+      <p className="bc-source">{record?.available ? `Backtest ${monthLabel(record.backtest.start)} – ${monthLabel(record.backtest.end)}, after charges` : record ? "No backtest yet" : <Spinner />}</p>
+      <div className="bc-account">
+        <span>Paper account</span>
+        <b className="num">{money(acct.equity)}</b>
+        <span className={`pb-chip ${pnlTone(acct.change)}`}>{percent(acct.returnPct)}</span>
+        <small>{nextStep(id, data)}</small>
+      </div>
+      <div className="bc-actions">
+        <a className="btn primary" href={`#/paperbot/${id}`}>View details</a>
+        <a className="btn" href={`#/paperbot/${id}/live`}>Live position</a>
+      </div>
+      </div>
+    </article>
+  );
+}
+
+// ---------------------------------------------------------------- detail: profile header
+
+function Metric({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "good" | "bad" }) {
+  return (
+    <div className={`bd-metric${tone ? ` ${tone}` : ""}`}>
+      <small>{label}</small>
+      <b className="num">{value}</b>
+      {sub ? <span>{sub}</span> : null}
+    </div>
+  );
+}
+
+function Profile({ id, data, record }: { id: BotId; data?: BotData; record?: BotRecord }) {
+  const bot = BOTS[id];
+  const periods = record?.periods;
+  const ratio = periods?.avg_win && periods.avg_loss ? periods.avg_win / Math.abs(periods.avg_loss) : null;
+  return (
+    <section className="card bd-head" aria-label={`${bot.name} profile`}>
+      <div className="bd-top">
+        <span className="bc-mark lg" aria-hidden="true">{bot.mark}</span>
+        <div className="bd-title">
+          <h1>{bot.name}</h1>
+          <p>{bot.kind} · virtual money on live NIFTY prices</p>
+        </div>
+        <div className="bc-capital"><small>Paper capital</small><b className="num">{rupees(bot.capital)}</b></div>
+      </div>
+      <Tags id={id} record={record} data={data} />
+      <p className="bd-desc">{bot.description}</p>
+      {record?.available ? (
+        <>
+          <div className="bd-metrics">
+            <Metric label="Win rate" value={periods?.win_rate != null ? `${periods.win_rate.toFixed(1)}%` : "—"} sub={`${periods?.wins} of ${periods?.count} ${periods?.name}s in profit`} />
+            <Metric label="Profit factor" value={periods?.profit_factor?.toFixed(2) ?? "—"} sub="Total gains ÷ total losses" />
+            <Metric label="Average win ÷ average loss" value={ratio ? `${ratio.toFixed(2)}×` : "—"} sub={`${rupees(periods?.avg_win)} vs ${rupees(periods?.avg_loss)}`} />
+            <Metric label="Max drawdown" tone="bad" value={signedPercent(record.max_drawdown.pct)} sub={`${signedRupees(record.max_drawdown.pnl)} from the peak`} />
+          </div>
+          <div className="bd-returns">
+            {([["6 months", record.trailing["6m"]], ["1 year", record.trailing["1y"]], ["2 years", record.trailing["2y"]]] as const).map(([label, value]) => (
+              <div key={label}><small>{label}</small><b className={`num ${pnlTone(value)}`}>{value == null ? "—" : signedPercent(value)}</b></div>
+            ))}
+            <div className="bd-since"><small>Paper trading</small><b>{record.paper.start ? `since ${monthLabel(record.paper.start)}` : record.paper_start ? `from ${monthLabel(record.paper_start)}` : "not started"}</b></div>
+          </div>
+        </>
+      ) : null}
+      <p className="bd-disclaimer">
+        <b>About these numbers.</b> Figures before paper trading come from a backtest on end-of-day option prices with estimated charges and slippage.
+        Paper trading uses live prices and virtual money; no real orders are placed. Past results do not predict future returns.
+      </p>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- detail: strategy tab
+
+function Record({ record }: { record: BotRecord }) {
+  const periods = record.periods;
+  const paperOn = record.paper.days > 0;
+  return (
+    <section className="card bd-section" aria-label="Track record">
+      <h2 className="bd-h">The record, in full</h2>
+      <div className="bd-figures">
+        <div className="bd-figure"><b className="num">{signedPercent(record.total.pct)}</b><span>return on capital, after charges</span></div>
+        <div className="bd-figure"><b className="num">{signedRupees(record.total.pnl)}</b><span>profit and loss in rupees</span></div>
+        <div className="bd-figure"><b className="num">{periods.win_rate != null ? `${periods.win_rate.toFixed(1)}%` : "—"}</b><span>win rate, {periods.count} {periods.name}s</span></div>
+        <div className="bd-figure warn"><b className="num">{Math.abs(record.max_drawdown.pct).toFixed(1)}%</b><span>max drawdown</span></div>
+      </div>
+      <div className="bd-record">
+        <div>
+          <p className="bd-caption">Cumulative return on {rupees(record.capital)}</p>
+          <RecordChart points={record.curve} capital={record.capital} paperStart={record.paper_start} />
+        </div>
+        <aside className="bd-side">
+          <div className="bd-phase backtest">
+            <small>Backtest</small>
+            <b className={`num ${pnlTone(record.backtest.pnl)}`}>{signedPercent(record.backtest.pct)}</b>
+            <span>{monthLabel(record.backtest.start)} to {monthLabel(record.backtest.end)}</span>
+            <span>{signedRupees(record.backtest.pnl)} on {rupees(record.capital)}{record.backtest.costs ? ` · ${rupees(record.backtest.costs)} charges` : ""}</span>
+          </div>
+          <div className="bd-phase paper">
+            <small>Paper trading</small>
+            {paperOn ? (
+              <>
+                <b className={`num ${pnlTone(record.paper.pnl)}`}>{signedPercent(record.paper.pct)}</b>
+                <span>{monthLabel(record.paper.start)} to {monthLabel(record.paper.end)} · {record.paper.days} days</span>
+                <span>{signedRupees(record.paper.pnl)} on {rupees(record.capital)}</span>
+              </>
+            ) : (
+              <>
+                <b className="num muted">—</b>
+                <span>{record.paper_start ? `Started ${monthLabel(record.paper_start)}. ` : ""}The first closing value is recorded at 3:30 pm on a trading day.</span>
+              </>
+            )}
+          </div>
+        </aside>
+      </div>
+    </section>
+  );
+}
+
+function Months({ record }: { record: BotRecord }) {
+  const stats = record.month_stats;
+  return (
+    <section className="card bd-section" aria-label="Month by month">
+      <h2 className="bd-h">Month by month</h2>
+      <p className="bd-lede">Return on {rupees(record.capital)} each calendar month. Months with paper trading have an underline.</p>
+      <MonthGrid months={record.months} capital={record.capital} />
+      <div className="bd-figures small">
+        <div className="bd-figure"><b className="num">{stats.positive} of {stats.count}</b><span>months ended in profit</span></div>
+        <div className="bd-figure"><b className="num positive">{signedPercent(stats.best?.pct)}</b><span>best month{stats.best ? `, ${monthLabel(stats.best.month)}` : ""}</span></div>
+        <div className="bd-figure warn"><b className="num">{signedPercent(stats.worst?.pct)}</b><span>worst month{stats.worst ? `, ${monthLabel(stats.worst.month)}` : ""}</span></div>
+        <div className="bd-figure warn"><b className="num">{signedRupees(record.periods.worst)}</b><span>worst single {record.periods.name}</span></div>
+      </div>
+    </section>
+  );
+}
+
+/** Illustrative market shapes (not price data) for "works well in" / "struggles in". */
+const SHAPES: Record<BotId, { good: number[]; bad: number[] }> = {
+  trishul: { good: [20, 26, 24, 33, 31, 40, 38, 47, 45, 55, 53, 62, 70], bad: [30, 36, 34, 48, 56, 60, 46, 40, 30, 34, 26, 30, 22] },
+  "future-rollover": { good: [42, 50, 44, 52, 46, 51, 43, 50, 45, 52, 47, 50, 46], bad: [40, 42, 40, 44, 43, 50, 58, 66, 72, 80, 84, 90, 94] },
+};
+
+function Shape({ values, tone }: { values: number[]; tone: "fit" | "misfit" }) {
+  const path = values.map((value, index) => `${index ? "L" : "M"}${(index / (values.length - 1)) * 300},${100 - value}`).join(" ");
+  const lastX = 300, lastY = 100 - values[values.length - 1];
+  return (
+    <svg className={`bd-shape ${tone}`} viewBox="-6 0 312 100" aria-hidden="true" preserveAspectRatio="none">
+      {[25, 50, 75].map(line => <line key={line} x1="0" x2="300" y1={line} y2={line} />)}
+      <path d={path} />
+      <circle cx={lastX} cy={lastY} r="4" />
+    </svg>
+  );
+}
+
+function Fit({ id }: { id: BotId }) {
+  const bot = BOTS[id];
+  return (
+    <section className="bd-fit" aria-label="When it works and when it does not">
+      <div className="bd-fit-head">
+        <h2 className="bd-h">Where it earns, and where it hurts</h2>
+        <p className="bd-lede">The market conditions this bot is designed for, and the ones that cost it.</p>
+      </div>
+      <div className="bd-fit-grid">
+        {([["fit", "Built for", bot.builtFor, SHAPES[id].good], ["misfit", "Expected to struggle in", bot.struggles, SHAPES[id].bad]] as const).map(([tone, eyebrow, block, shape]) => (
+          <div key={tone} className={`bd-fit-panel ${tone}`}>
+            <small>{eyebrow}</small>
+            <h3>{block.title}</h3>
+            <Shape values={[...shape]} tone={tone} />
+            <ul>{block.points.map(point => <li key={point}>{point}</li>)}</ul>
+          </div>
+        ))}
+      </div>
+      <p className="bd-foot">The lines are illustrations, not price data, and do not show entries or exits.</p>
+    </section>
+  );
+}
+
+function Risks({ id, record }: { id: BotId; record: BotRecord }) {
+  const bot = BOTS[id];
+  const capital = record.capital;
+  const bars = [
+    { label: "Max drawdown", value: Math.abs(record.max_drawdown.pnl), strong: true },
+    { label: "Worst month", value: Math.abs(Math.min(record.month_stats.worst?.pnl ?? 0, 0)), strong: true },
+    { label: `Worst ${record.periods.name}`, value: Math.abs(Math.min(record.periods.worst ?? 0, 0)), strong: false },
+  ];
+  const fall = Math.abs(record.max_drawdown.pnl);
+  return (
+    <section className="card bd-section bd-risk" aria-label="What could go wrong">
+      <h2 className="bd-h">What could go wrong</h2>
+      <p className="bd-lede">Know these numbers before trusting the bot with money. A stretch like this is part of running it.</p>
+      <div className="bd-risk-grid">
+        <div>
+          {bars.map(bar => (
+            <div key={bar.label} className="bd-bar">
+              <div className="bd-bar-label"><span>{bar.label}</span><span><b className="num">{rupees(bar.value)}</b> {(bar.value / capital * 100).toFixed(1)}%</span></div>
+              <div className="bd-bar-track"><span className={bar.strong ? "strong" : ""} style={{ width: `${Math.min(bar.value / capital * 100, 100)}%` }} /></div>
+            </div>
+          ))}
+          <p className="bd-foot">Bars show each figure against the {rupees(capital)} paper capital.</p>
+          {fall ? <p className="bd-warning">If a fall of {rupees(fall)} on {rupees(capital)} would make you stop halfway, this bot is not the right one to run with real money.</p> : null}
+        </div>
+        <ul className="bd-risk-list">{bot.risks.map(risk => <li key={risk}>{risk}</li>)}</ul>
+      </div>
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------- page
 
 export function PaperBotPage() {
-  const [selected, setSelected] = useState<BotId>(() => {
-    const linked = location.hash.split("/")[2] || "";            // #/paperbot/future-rollover
-    const saved = linked in BOTS ? linked : localStorage.getItem("shiv-paper-bot") || "";
-    return saved in BOTS ? saved as BotId : "trishul";
-  });
+  const { id: selected, tab } = useBotRoute();
   const [all, setAll] = useState<Partial<Record<BotId, BotData>>>({});
+  const [records, setRecords] = useState<Partial<Record<BotId, BotRecord>>>({});
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -387,28 +629,74 @@ export function PaperBotPage() {
     return () => clearInterval(timer);
   }, [load]);
 
-  const choose = (id: BotId) => {
-    localStorage.setItem("shiv-paper-bot", id);
-    history.replaceState(null, "", `#/paperbot/${id}`);
-    setSelected(id);
-  };
+  useEffect(() => {          // the record changes once a day at most: load it once per visit
+    let cancelled = false;
+    void Promise.all(IDS.map(id => api<BotRecord>(`/api/paper-bot/${id}/record`).catch(() => null))).then(results => {
+      if (!cancelled) setRecords(Object.fromEntries(IDS.map((id, index) => [id, results[index] ?? undefined])));
+    });
+    return () => { cancelled = true; };
+  }, []);
 
-  const data = all[selected];
   const totals = IDS.reduce((sum, id) => {
     const value = account(id, all[id]);
     return { capital: sum.capital + value.capital, change: sum.change + value.change };
   }, { capital: 0, change: 0 });
+
+  if (selected) {
+    const data = all[selected];
+    const record = records[selected];
+    return (
+      <>
+        <a className="bd-back" href="#/paperbot"><IconChevronLeft size={16} />All paper bots</a>
+        {error ? <Alert>{error}</Alert> : null}
+        <Profile id={selected} data={data} record={record} />
+        <nav className="bd-tabs" role="tablist" aria-label="Bot sections">
+          <a role="tab" aria-selected={tab === "strategy"} href={`#/paperbot/${selected}`}>Strategy &amp; record</a>
+          <a role="tab" aria-selected={tab === "live"} href={`#/paperbot/${selected}/live`}>
+            Paper account {data ? <StatusPill status={botStatus(data)} /> : null}
+          </a>
+        </nav>
+        {tab === "strategy" ? (
+          !record ? (
+            <section className="card"><div className="empty"><Spinner /><span>Loading the record…</span></div></section>
+          ) : !record.available ? (
+            <section className="card"><div className="empty"><strong>No backtest yet</strong><span>Run this bot's backtest to see its record.</span></div></section>
+          ) : (
+            <div className="pb-detail">
+              <Record record={record} />
+              <Months record={record} />
+              <Fit id={selected} />
+              <Risks id={selected} record={record} />
+              {data ? <Rules id={selected} data={data} /> : null}
+            </div>
+          )
+        ) : !data ? (
+          <section className="card"><div className="empty"><Spinner /><span>Loading…</span></div></section>
+        ) : (
+          <div className="pb-detail">
+            <div className="pb-detail-title"><span className="muted">{botStatus(data).detail}</span></div>
+            <div className="pb-grid">
+              <RightNow id={selected} data={data} />
+              <Performance id={selected} data={data} />
+            </div>
+            <Positions legs={data.state?.legs || []} />
+            <Activity data={data} />
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <>
       <div className="page-head">
         <div>
           <p className="eyebrow">Swing trading · virtual money</p>
-          <h1>Paper bots</h1>
-          <p>Two NIFTY position strategies trade on their own with live prices. No real orders are ever placed.</p>
+          <h1>Paper bots <span className="muted">({IDS.length})</span></h1>
+          <p>NIFTY position strategies that trade on their own with live prices. No real orders are ever placed.</p>
         </div>
         <div className="pb-total">
-          <small>Both bots together</small>
+          <small>All bots together</small>
           <b className={`num ${pnlTone(totals.change)}`}>{signedMoney(totals.change)}</b>
           <small>on {money(totals.capital)} · {percent(totals.capital ? totals.change / totals.capital * 100 : 0)}</small>
           <button type="button" className="btn ghost sm" onClick={() => void load()} disabled={loading} aria-label="Refresh">
@@ -421,29 +709,9 @@ export function PaperBotPage() {
 
       <Readiness all={all} />
 
-      <div className="pb-bots">
-        {IDS.map(id => <BotCard key={id} id={id} data={all[id]} selected={selected === id} onSelect={() => choose(id)} />)}
+      <div className="bc-grid">
+        {IDS.map(id => <BotCard key={id} id={id} data={all[id]} record={records[id]} />)}
       </div>
-
-      {!data ? (
-        <section className="card"><div className="empty"><Spinner /><span>Loading…</span></div></section>
-      ) : (
-        <div className="pb-detail">
-          <div className="pb-detail-title">
-            <h2>{BOTS[selected].name}</h2>
-            <span className="muted">{botStatus(data).detail}</span>
-          </div>
-          <div className="pb-grid">
-            <RightNow id={selected} data={data} />
-            <Performance id={selected} data={data} />
-          </div>
-          <Positions legs={data.state?.legs || []} />
-          <div className="pb-grid">
-            <Activity data={data} />
-            <Rules id={selected} data={data} />
-          </div>
-        </div>
-      )}
     </>
   );
 }

@@ -1,22 +1,17 @@
 """Future Rollover (NIFTY) paper-trading bot: virtual Rs 5 lakh, live Zerodha prices, NO real orders.
 
-Rules: future_rollover_strategy.md (version 2), the same choices as backtest.py:
-  * Futures calendar, 1 lot each: BUY the near-month future, SELL the next-month.
+Rules: future_rollover_strategy.md (version 3), the same choices as backtest.py:
+  * Futures calendar, 1 lot each, no stop-loss: BUY the near-month future, SELL the next-month.
     Rolled on the near-month expiry day at 3:00 pm (close both, BUY next / SELL the one after).
   * Weekly options, first trading day of the week at 9:30 (Monday, or the next session):
       - close every option leg from last week,
-      - skip this week's expiry; SELL 2 lots CE + PE of the next weekly expiry with
-        LTP in 180-200 (nearest 190), BUY 1 lot CE + PE of the expiry after that with
-        LTP in 150-160 (nearest 155). Out-of-the-money strikes only.
-  * Futures stops at the premium breakeven:
-      lower BE = sold PE strike - net credit, upper BE = sold CE strike + net credit,
-      converted to futures prices with each future's premium over spot at entry.
-      Near future <= lower trigger -> close the long near future.
-      Far future  >= upper trigger -> close the short far future.
-      A stopped leg is re-opened when its future is back 30 points inside the trigger.
-  * Rs 100 adjustment: when a sold option's LTP falls to 100, BUY 1 lot of the same
-    type and sell expiry with LTP in 90-99 (nearest 95), once per side per week.
-  * No weekly loss limit and no profit target.
+      - skip this week's expiry; SELL 4 lots CE + PE of the next weekly expiry with
+        LTP in 180-190 (nearest 185), BUY 1 lot CE + PE of the expiry after that with
+        LTP in 160-170 (nearest 165). Out-of-the-money strikes only.
+  * Sold-option exit, per side, once a week: 2 of the 4 sold lots are bought back when
+    the LTP rises 35% above the sell price (stop-loss) or falls 45% below it (target).
+    The other 2 sold lots, the bought options and the futures have no stop-loss.
+  * No weekly loss limit.
 
 Paper fills: BUY at the best ask, SELL at the best bid (LTP if the book is empty).
 Charges per virtual order: Rs 40 + STT on the sell side (rough estimate).
@@ -50,22 +45,21 @@ sys.path.insert(0, str(BACKEND_DIR))
 sys.path.insert(0, str(BACKEND_DIR / "scripts"))
 
 from indian_time import now_ist  # noqa: E402
-from strategies.future_rollover.backtest import breakevens, choose_expiries  # noqa: E402
+from strategies.future_rollover.backtest import choose_expiries, exit_levels, exit_reason  # noqa: E402
 from strategies.trishul_nifty.paper_bot import (  # noqa: E402  (read-only Zerodha client, fills, charges)
     SPOT_KEY, Kite, Leg, charges, connect, fill_price, ltp,
 )
 
 OUT_DIR = Path(os.getenv("FUTURE_ROLLOVER_PAPER_DIR") or ROOT_DIR / "paper_trading" / "future_rollover")
-CAPITAL = 500000.0
+CAPITAL = 1500000.0
 FUTURE_LOTS = 1
-SELL_LOTS = 2
+SELL_LOTS = 4
 BUY_LOTS = 1
-ADJUST_LOTS = 1
-SELL_BAND = (180.0, 200.0)
-BUY_BAND = (150.0, 160.0)
-ADJUST_TRIGGER = 100.0
-ADJUST_BAND = (90.0, 99.0)
-REENTRY_BUFFER = 30.0
+EXIT_LOTS = 2               # sold lots per side that carry the stop-loss / target
+STOP_PCT = 0.35             # sold option up 35% -> buy back EXIT_LOTS
+TARGET_PCT = 0.45           # sold option down 45% -> buy back EXIT_LOTS
+SELL_BAND = (180.0, 190.0)
+BUY_BAND = (160.0, 170.0)
 STRIKE_WINDOW = 60          # strikes on each side of spot that are priced when picking by premium
 ENTRY_TIME = dt_time(9, 30)
 FUTURES_ROLL_TIME = dt_time(15, 0)
@@ -104,11 +98,6 @@ def strikes_near(rows: list[dict], expiry: str, kind: str, spot: float, otm_only
     return sorted(chosen, key=lambda row: abs(float(row["strike"]) - spot))[: window * (1 if otm_only else 2)]
 
 
-def futures_triggers(be_low: float, be_high: float, spot: float, near: float, far: float) -> tuple[float, float]:
-    """Rule 4A.2: spot breakevens converted to futures prices with each future's premium over spot."""
-    return round(be_low + (near - spot), 2), round(be_high + (far - spot), 2)
-
-
 # ===================================================================== state
 
 @dataclass
@@ -121,13 +110,13 @@ class Week:
     sold_pe: float
     bought_ce: float
     bought_pe: float
-    credit: float
-    be_low: float
-    be_high: float
-    low_trigger: float = 0.0
-    high_trigger: float = 0.0
-    adjusted_put: bool = False
-    adjusted_call: bool = False
+    credit: float               # net premium in points: 4 x sold - 1 x bought (negative = debit)
+    ce_stop: float = 0.0
+    ce_target: float = 0.0
+    pe_stop: float = 0.0
+    pe_target: float = 0.0
+    ce_exit: str = ""           # "", "STOP" or "TARGET": what bought back the call exit lots
+    pe_exit: str = ""
     events: list[str] = field(default_factory=list)
 
 
@@ -137,7 +126,6 @@ class Pair:
     near_expiry: str
     far_symbol: str
     far_expiry: str
-    stopped: list[str] = field(default_factory=list)   # roles closed by a stop, waiting for re-entry
 
 
 @dataclass
@@ -262,20 +250,24 @@ class FutureRolloverBot:
         self.log(f"OPEN  {side_text:4} {leg.symbol:24} qty {qty} @ {price:.2f}  ({role})")
         return leg
 
-    def close_leg(self, leg: Leg, quote: dict, reason: str) -> float:
+    def close_leg(self, leg: Leg, quote: dict, reason: str, qty: int | None = None) -> float:
+        """Close the leg, or only `qty` of it (the rest stays open at the same entry price)."""
         side_text = "SELL" if leg.side > 0 else "BUY"
+        qty = leg.qty if qty is None else min(qty, leg.qty)
         price = fill_price(quote, side_text) or leg.last   # an expired contract has no quote: last price
-        pnl = (price - leg.entry) * leg.side * leg.qty
-        cost = charges(price, leg.qty, side_text, leg.kind)
+        pnl = (price - leg.entry) * leg.side * qty
+        cost = charges(price, qty, side_text, leg.kind)
         self.state.costs += cost
         self.state.realized += pnl - cost
-        self.state.legs.remove(leg)
+        leg.qty -= qty
+        if leg.qty <= 0:
+            self.state.legs.remove(leg)
         self._ledger({
             "time": now_ist().isoformat(timespec="seconds"), "cycle": self._week_label(), "action": "CLOSE",
-            "role": reason, "symbol": leg.symbol, "side": side_text, "qty": leg.qty, "price": price,
+            "role": reason, "symbol": leg.symbol, "side": side_text, "qty": qty, "price": price,
             "ltp": ltp(quote), "charges": round(cost, 2), "realized_pnl": round(pnl - cost, 2),
         })
-        self.log(f"CLOSE {side_text:4} {leg.symbol:24} qty {leg.qty} @ {price:.2f}  P&L {pnl - cost:+,.0f} ({reason})")
+        self.log(f"CLOSE {side_text:4} {leg.symbol:24} qty {qty} @ {price:.2f}  P&L {pnl - cost:+,.0f} ({reason})")
         return pnl - cost
 
     # -------------------------------------------------- futures calendar (Rule 2)
@@ -307,20 +299,7 @@ class FutureRolloverBot:
         self.state.pair = None
         self.open_pair(today)
         self.state.last_futures_roll = today.isoformat()
-        if self.state.week:
-            self.set_triggers()
         self.save()
-
-    def set_triggers(self) -> None:
-        week, pair = self.state.week, self.state.pair
-        if week is None or pair is None:
-            return
-        keys = [SPOT_KEY, f"NFO:{pair.near_symbol}", f"NFO:{pair.far_symbol}"]
-        quotes = self.kite.quotes(keys)
-        spot, near, far = (ltp(quotes.get(key, {})) for key in keys)
-        week.low_trigger, week.high_trigger = futures_triggers(week.be_low, week.be_high, spot, near, far)
-        self.log(f"FUTURES STOPS: long near at {week.low_trigger:.2f} (BE {week.be_low:.0f}), "
-                 f"short far at {week.high_trigger:.2f} (BE {week.be_high:.0f})")
 
     # -------------------------------------------------- weekly options (Rule 3)
     def weekly_entry(self, today: date) -> None:
@@ -371,24 +350,22 @@ class FutureRolloverBot:
                     BUY_LOTS if action == "BUY" else SELL_LOTS)
         credit = (SELL_LOTS * (legs[("SELL", "CE")].entry + legs[("SELL", "PE")].entry)
                   - BUY_LOTS * (legs[("BUY", "CE")].entry + legs[("BUY", "PE")].entry))
-        be_low, be_high = breakevens(legs[("SELL", "PE")].strike, legs[("SELL", "CE")].strike, credit)
+        ce_stop, ce_target = exit_levels(legs[("SELL", "CE")].entry, STOP_PCT, TARGET_PCT)
+        pe_stop, pe_target = exit_levels(legs[("SELL", "PE")].entry, STOP_PCT, TARGET_PCT)
         self.state.week = Week(
             key=week_key(today), start=now_ist().isoformat(timespec="seconds"),
             sell_expiry=sell_expiry, buy_expiry=buy_expiry,
             sold_ce=legs[("SELL", "CE")].strike, sold_pe=legs[("SELL", "PE")].strike,
             bought_ce=legs[("BUY", "CE")].strike, bought_pe=legs[("BUY", "PE")].strike,
-            credit=round(credit, 2), be_low=round(be_low, 2), be_high=round(be_high, 2),
+            credit=round(credit, 2), ce_stop=ce_stop, ce_target=ce_target, pe_stop=pe_stop, pe_target=pe_target,
         )
-        self.log(f"Net credit {credit:.2f} points; breakevens {be_low:.0f} / {be_high:.0f}")
-        self.set_triggers()
+        self.log(f"Net premium {credit:+.2f} points. Exit {EXIT_LOTS} lots: call SL {ce_stop:.2f} / target {ce_target:.2f}, "
+                 f"put SL {pe_stop:.2f} / target {pe_target:.2f}")
         self.save()
 
-    # -------------------------------------------------- intraday checks (Rules 4A, 4B)
+    # -------------------------------------------------- intraday checks (Rule 4)
     def poll(self) -> None:
-        week, pair = self.state.week, self.state.pair
         keys = {leg.key for leg in self.state.legs}
-        if pair:
-            keys |= {f"NFO:{pair.near_symbol}", f"NFO:{pair.far_symbol}"}
         if not keys:
             return
         quotes = self.kite.quotes(sorted(keys))
@@ -396,69 +373,34 @@ class FutureRolloverBot:
             price = ltp(quotes.get(leg.key, {}))
             if price > 0:
                 leg.last = price
-        changed = False
-        if week and pair and week.low_trigger and week.high_trigger:
-            changed |= self._futures_stops(quotes)
-        if week:
-            for kind, flag in (("PE", "adjusted_put"), ("CE", "adjusted_call")):
-                sold = self._leg(f"SELL_{kind}")
-                if not getattr(week, flag) and sold and 0 < sold.last <= ADJUST_TRIGGER:
-                    changed |= self.adjust(kind, sold.last)
-        if changed:
+        if self.state.week and self._sold_exits(quotes):
             self.save()
 
-    def _futures_stops(self, quotes: dict) -> bool:
-        week, pair = self.state.week, self.state.pair
-        near_key, far_key = f"NFO:{pair.near_symbol}", f"NFO:{pair.far_symbol}"
-        near, far = ltp(quotes.get(near_key, {})), ltp(quotes.get(far_key, {}))
-        changed = False
-        long_leg, short_leg = self._leg("LONG_NEAR"), self._leg("SHORT_FAR")
-        if near > 0:
-            if long_leg and near <= week.low_trigger:
-                self.log(f"STOP: near future {near:.2f} <= {week.low_trigger:.2f}")
-                self.close_leg(long_leg, quotes[near_key], "STOP_LOWER_BE")
-                pair.stopped.append("LONG_NEAR")
-                week.events.append(f"{now_ist():%d%b %H:%M} long near stopped")
-                changed = True
-            elif not long_leg and "LONG_NEAR" in pair.stopped and near >= week.low_trigger + REENTRY_BUFFER:
-                self.log(f"RE-ENTRY: near future {near:.2f} back above {week.low_trigger + REENTRY_BUFFER:.2f}")
-                self.open_leg("LONG_NEAR", self._contract(pair.near_symbol), 1, quotes[near_key], FUTURE_LOTS)
-                pair.stopped.remove("LONG_NEAR")
-                week.events.append(f"{now_ist():%d%b %H:%M} long near re-entered")
-                changed = True
-        if far > 0:
-            if short_leg and far >= week.high_trigger:
-                self.log(f"STOP: far future {far:.2f} >= {week.high_trigger:.2f}")
-                self.close_leg(short_leg, quotes[far_key], "STOP_UPPER_BE")
-                pair.stopped.append("SHORT_FAR")
-                week.events.append(f"{now_ist():%d%b %H:%M} short far stopped")
-                changed = True
-            elif not short_leg and "SHORT_FAR" in pair.stopped and far <= week.high_trigger - REENTRY_BUFFER:
-                self.log(f"RE-ENTRY: far future {far:.2f} back below {week.high_trigger - REENTRY_BUFFER:.2f}")
-                self.open_leg("SHORT_FAR", self._contract(pair.far_symbol), -1, quotes[far_key], FUTURE_LOTS)
-                pair.stopped.remove("SHORT_FAR")
-                week.events.append(f"{now_ist():%d%b %H:%M} short far re-entered")
-                changed = True
-        return changed
-
-    def adjust(self, kind: str, sold_price: float) -> bool:
-        """Rule 4B: the sold option decayed to 100 -> BUY 1 lot, same type and expiry, LTP 90-99."""
+    def _sold_exits(self, quotes: dict) -> bool:
+        """Rule 4: buy back EXIT_LOTS of a sold side at +35% (stop-loss) or -45% (target), once a week."""
         week = self.state.week
-        spot = ltp(self.kite.quotes([SPOT_KEY]).get(SPOT_KEY, {}))
-        rows = strikes_near(self._options(), week.sell_expiry, kind, spot, otm_only=False)
-        quotes = self.kite.quotes([f"NFO:{row['tradingsymbol']}" for row in rows])
-        pick = pick_by_premium([(row, quotes.get(f"NFO:{row['tradingsymbol']}", {})) for row in rows], ADJUST_BAND)
-        if pick is None:
-            return False
-        self.log(f"ADJUSTMENT: sold {kind} at {sold_price:.2f} <= {ADJUST_TRIGGER:.0f}")
-        self.open_leg(f"ADJUST_{kind}", pick[0], 1, pick[1], ADJUST_LOTS)
-        setattr(week, "adjusted_put" if kind == "PE" else "adjusted_call", True)
-        week.events.append(f"{now_ist():%d%b %H:%M} {kind} adjusted")
-        return True
+        changed = False
+        for kind in ("CE", "PE"):
+            prefix = kind.lower()
+            sold = self._leg(f"SELL_{kind}")
+            if getattr(week, f"{prefix}_exit") or sold is None:
+                continue
+            stop, target = getattr(week, f"{prefix}_stop"), getattr(week, f"{prefix}_target")
+            price = ltp(quotes.get(sold.key, {}))
+            reason = exit_reason(price, stop, target)
+            if reason is None:
+                continue
+            lots = EXIT_LOTS * int(float(self._contract(sold.symbol)["lot_size"]))
+            self.log(f"SOLD {kind} {reason}: LTP {price:.2f} (sold at {sold.entry:.2f}, SL {stop:.2f}, target {target:.2f})")
+            self.close_leg(sold, quotes[sold.key], f"SOLD_{reason}_{kind}", qty=lots)
+            setattr(week, f"{prefix}_exit", reason)
+            week.events.append(f"{now_ist():%d%b %H:%M} {kind} {reason.lower()}: {EXIT_LOTS} lots bought back")
+            changed = True
+        return changed
 
     # -------------------------------------------------- marking / end of day
     def mark_live(self) -> None:
-        """Save current prices so the dashboard shows live P&L, spot and both futures (even a stopped one)."""
+        """Save current prices so the dashboard shows live P&L, spot and both futures."""
         pair = self.state.pair
         keys = {SPOT_KEY} | {leg.key for leg in self.state.legs}
         if pair:
@@ -484,8 +426,8 @@ class FutureRolloverBot:
         equity = self.state.equity()
         row = {
             "date": today.isoformat(), "spot": spot, "week": week.key if week else "",
-            "sell_expiry": week.sell_expiry if week else "", "be_low": week.be_low if week else "",
-            "be_high": week.be_high if week else "", "futures_open": futures,
+            "sell_expiry": week.sell_expiry if week else "", "call_exit": week.ce_exit if week else "",
+            "put_exit": week.pe_exit if week else "", "futures_open": futures,
             "near_future": pair.near_symbol if pair else "", "open_legs": len(self.state.legs),
             "realized": round(self.state.realized, 2), "unrealized": round(self.state.unrealized(), 2),
             "costs": round(self.state.costs, 2), "equity": round(equity, 2),
@@ -510,7 +452,7 @@ class FutureRolloverBot:
         return stamp[:10] == today.isoformat()
 
     def step(self, today: date) -> None:
-        """One poll of the session: futures roll, weekly entry, stops and adjustments."""
+        """One poll of the session: futures roll, weekly entry, sold-option stop-loss / target."""
         if now_ist().time() < ENTRY_TIME:
             return
         if self.futures_roll_due(today):
@@ -556,7 +498,8 @@ def report(out_dir: Path = OUT_DIR) -> None:
     if state.week:
         w = state.week
         print(f"  week             : {w.key}, sell {w.sell_expiry} {w.sold_pe:g}PE/{w.sold_ce:g}CE, "
-              f"BE {w.be_low:.0f}/{w.be_high:.0f}, futures stops {w.low_trigger:.0f}/{w.high_trigger:.0f}")
+              f"call SL/target {w.ce_stop:.0f}/{w.ce_target:.0f} {w.ce_exit or 'open'}, "
+              f"put SL/target {w.pe_stop:.0f}/{w.pe_target:.0f} {w.pe_exit or 'open'}")
     print("  open legs        :" + ("" if state.legs else " none"))
     for leg in state.legs:
         pnl = (leg.last - leg.entry) * leg.side * leg.qty
