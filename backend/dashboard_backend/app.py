@@ -104,6 +104,10 @@ db = SQLAlchemy(app)
 ADMIN_USER = TENANT_CONFIG.get("username") or os.getenv("DASHBOARD_ADMIN_USER", "admin")
 ADMIN_PASSWORD = TENANT_CONFIG.get("password") or os.getenv("DASHBOARD_ADMIN_PASSWORD", "1234")
 app.config["DASHBOARD_USER"] = ADMIN_USER
+# A frontend rebuild renames the JS/CSS files in dashboard.html: re-read the template when it changes, or the
+# running server keeps pointing at deleted files and the page stays blank.
+app.config["TEMPLATES_AUTO_RELOAD"] = True
+app.jinja_env.auto_reload = True
 
 
 def build_user_requests_session(user_id=None, broker=None):
@@ -3440,6 +3444,10 @@ PAPER_BOT_DIRS = {
     "trishul": Path(PROJECT_ROOT) / "paper_trading" / "trishul_nifty",
     "future-rollover": Path(PROJECT_ROOT) / "paper_trading" / "future_rollover",
     "alpha-green": Path(PROJECT_ROOT) / "paper_trading" / "alpha_green",
+    # Test account: the same ALPHA green rules checked every minute (started by hand, never scheduled).
+    "alpha-green-1m": Path(PROJECT_ROOT) / "paper_trading" / "alpha_green_1m",
+    # NIFTY intraday option selling on 5-minute candles (started by hand for now).
+    "nifty-intraday": Path(PROJECT_ROOT) / "paper_trading" / "nifty_intraday",
 }
 # Windows Task Scheduler entries that start each bot at 9:00 on weekdays.
 PAPER_BOT_TASKS = {"trishul": "Trishul Paper Bot", "future-rollover": "Future Rollover Paper Bot",
@@ -3452,6 +3460,8 @@ def _paper_bot_schedule(bot: str) -> dict:
     cached = _PAPER_BOT_SCHEDULE_CACHE.get(bot)
     if cached and time.time() - cached[0] < 60:
         return cached[1]
+    if bot not in PAPER_BOT_TASKS:          # a bot that is only started by hand
+        return {"supported": False, "enabled": False}
     info: dict = {"supported": os.name == "nt", "enabled": False}
     if os.name == "nt":
         try:
@@ -3530,6 +3540,16 @@ PAPER_BOT_RECORDS = {
         capital=1000000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "alpha_green" / "fno_10slots",
         periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
         paper_dir=PAPER_BOT_DIRS["alpha-green"],
+    ),
+    "alpha-green-1m": RecordSource(         # same rules: the daily backtest, then this test account's paper days
+        capital=1000000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "alpha_green" / "fno_10slots",
+        periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["alpha-green-1m"],
+    ),
+    "nifty-intraday": RecordSource(         # no backtest (no intraday option history): paper days only
+        capital=200000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "nifty_intraday" / "none",
+        periods_file="trades.csv", period_pnl="realized_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["nifty-intraday"],
     ),
 }
 

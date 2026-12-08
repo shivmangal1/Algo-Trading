@@ -984,3 +984,74 @@ dl.kv dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; }
 @media (max-width: 1100px) {
   .lab-rules, .lab-split, .lab-signals { grid-template-columns: 1fr; }
 }
+/* ---------------------------------------------------------------- Active Positions (ALPHA green paper bot) */
+.ap { padding: 0; overflow: hidden; }
+.ap-title { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.ap-title h2 { margin: 0; font-size: 18px; }
+.ap-title small { margin-left: auto; font-size: 12px; }
+.ap-live { position: relative; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--bad); display: grid; place-items: center; }
+.ap-live span { width: 6px; height: 6px; border-radius: 50%; background: var(--bad); animation: pulse 2s infinite; }
+.ap-head { display: flex; align-items: center; gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.ap-mark { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; flex: none; background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #000)); color: #fff; font-weight: 800; font-size: 16px; box-shadow: 0 0 0 3px var(--accent-soft); }
+.ap-name { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ap-name strong { font-size: 15px; }
+.ap-name small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--ink-3); font-size: 12px; }
+.ap-name small .badge { margin-left: -8px; }
+.ap-sum { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding: 0 0 0 20px; }
+.ap-sum:first-of-type { margin-left: auto; }
+.ap-sum + .ap-sum { border-left: 1px solid var(--line); }
+.ap-sum small { color: var(--ink-2); font-size: 12px; }
+.ap-sum b { font-size: 18px; }
+.ap-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ap-table th { padding: 10px 14px; text-align: left; font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--surface-2); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ap-table td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.ap-table td + td, .ap-table th + th { border-left: 1px solid var(--line); }
+.ap-table .numeric { text-align: right; }
+.ap-table tbody tr:hover td:not(.ap-total) { background: var(--hover); }
+.ap-id { font-weight: 700; font-size: 15px; text-align: center; }
+.ap-inst { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-width: 200px; }
+.ap-inst > div:first-child { display: flex; flex-direction: column; gap: 4px; }
+.ap-inst small, .ap-qty small { color: var(--ink-3); font-size: 11px; }
+.ap-qty { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.ap-fill { display: grid; grid-template-columns: auto auto; justify-content: space-between; align-items: center; gap: 6px 24px; min-width: 240px; }
+.ap-fill .badge { justify-self: end; border-radius: 4px; }
+.ap-fill small { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; }
+.ap-fill small.muted { justify-self: end; }
+.ap-fill .dot { width: 6px; height: 6px; }
+.ap-exit { text-align: center; }
+.ap-exit small { display: block; margin-top: 4px; font-size: 11px; }
+.ap-status { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 6px; background: var(--good-soft); color: var(--good); font-weight: 700; }
+.ap-roi { display: block; margin-top: 3px; color: var(--ink-2); font-size: 11px; }
+.ap-total { font-size: 15px; vertical-align: middle; }
+@media (max-width: 760px) {
+  .ap-head { flex-wrap: wrap; }
+  .ap-sum:first-of-type { margin-left: 0; }
+  .ap-sum { align-items: flex-start; padding: 0 20px 0 0; }
+  .ap-sum + .ap-sum { padding-left: 20px; }
+}
+
+/* ---------------------------------------------------------------- Live log (paper bot) */
+.card-head h2 .ap-live { display: inline-grid; vertical-align: -3px; margin-right: 6px; }
+.ll { list-style: none; margin: 0; padding: 6px 0; max-height: 360px; overflow-y: auto; font-size: 13px; }
+.ll li { display: flex; align-items: baseline; gap: 10px; padding: 6px 20px; border-left: 3px solid transparent; }
+.ll li + li { border-top: 1px solid var(--line); }
+.ll time { color: var(--ink-3); font-size: 12px; flex: none; }
+.ll li.buy { border-left-color: var(--good); background: var(--good-soft); }
+.ll li.sell { border-left-color: var(--bad); background: var(--bad-soft); }
+.ll li.warn { border-left-color: var(--warn); color: var(--warn); }
+.ll li.key { border-left-color: var(--accent); font-weight: 600; }
+.ll li:first-child { animation: ll-in .6s ease-out; }
+@keyframes ll-in { from { background: var(--accent-soft); } }
+
+/* Active Positions: several bots in one card (overview page) */
+.ap-group + .ap-group { border-top: 6px solid var(--surface-2); }
+.ap-name a { color: inherit; text-decoration: none; }
+.ap-name a:hover { color: var(--accent); text-decoration: underline; }
+.ap-empty { padding: 18px 20px; }
+.bc-grid + .ap { margin-top: 18px; }
+
+/* NIFTY intraday bot: the last candle's checklist */
+.ni-checks { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ni-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 8px; }
+.ni-cols ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+@media (max-width: 760px) { .ni-cols { grid-template-columns: 1fr; } }

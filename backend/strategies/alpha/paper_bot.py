@@ -37,7 +37,7 @@ import sys
 import time
 from collections import Counter
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, time as dt_time
+from datetime import date, datetime, time as dt_time, timedelta
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -53,6 +53,7 @@ from strategies.alpha import backtest as bt  # noqa: E402
 from strategies.trishul_nifty.paper_bot import API, Kite, connect, fill_price, ltp  # noqa: E402
 
 OUT_DIR = Path(os.getenv("ALPHA_GREEN_PAPER_DIR") or ROOT_DIR / "paper_trading" / "alpha_green")
+OUT_DIR_1M = ROOT_DIR / "paper_trading" / "alpha_green_1m"     # test account: decisions every minute
 CAPITAL = 1_000_000.0
 SLOTS = 10
 SLOT_SIZE = CAPITAL / SLOTS
@@ -66,6 +67,7 @@ DECISION_TIME = dt_time(15, 20)
 MARKET_CLOSE = dt_time(15, 30)
 POLL_SECONDS = 5.0
 LIVE_MARK_SECONDS = 60.0
+HISTORY_RETRY_TIME = dt_time(15, 5)   # last try to get the previous session from Yahoo before the 3:20 decision
 
 # Equity delivery charges (Zerodha: no brokerage on delivery). Rough estimate per order.
 STT = 0.001                     # both sides
@@ -141,6 +143,7 @@ class Position:
     last: float = 0.0
     ema50: float = 0.0
     entry_note: str = ""
+    prev_close: float = 0.0          # yesterday's close, for today's P&L on the dashboard
     # Shape shared with the option bots, so the dashboard can list positions as "legs".
     role: str = "ALPHA"
     kind: str = "EQ"
@@ -346,6 +349,8 @@ class PaperBot:
         self.state = State.load(self.state_path)
         self.history: dict[str, list[Candle]] = {}
         self.benchmark: list[Candle] = []
+        self.names: list[str] = []
+        self.every: float | None = None
 
     def log(self, message: str) -> None:
         line = f"[{now_ist():%Y-%m-%d %H:%M:%S}] {message}"
@@ -384,17 +389,39 @@ class PaperBot:
         if previous and previous < now_ist().date():
             saved = record_session(self.candle_file, quotes, previous)
             self.log(f"Saved {previous:%d %b} candles of {saved} symbols from Zerodha.")
-        self.log(f"Loading daily history for {len(names)} stocks (Yahoo Finance)...")
+        self.names = names
+        self.load(refresh=False)
+        if self.history_gap():
+            self.log("The cached history misses the last session: downloading it again from Yahoo...")
+            self.load(refresh=True)
+        if self.history_gap():
+            self.log(f"WARNING: no candle for {self.history_gap():%d %b} yet; ALPHA will skip that day.")
+
+    def load(self, refresh: bool) -> None:
+        self.log(f"Loading daily history for {len(self.names)} stocks (Yahoo Finance{', fresh' if refresh else ''})...")
         recorded = load_recorded(self.candle_file)
-        self.benchmark = merge(bt.download(bt.BENCHMARK), recorded.get(BENCH_NAME))
-        self.history = {n: merge(c, recorded.get(n)) for n, c in load_history(names, self.log).items()}
-        last = self.benchmark[-1].timestamp.date()
-        self.log(f"History ready for {len(self.history)} stocks, up to {last:%d %b %Y}.")
-        if previous and last < previous:
-            self.log(f"WARNING: no candle for {previous:%d %b} yet; ALPHA will skip that day.")
+        self.benchmark = merge(bt.download(bt.BENCHMARK, refresh), recorded.get(BENCH_NAME))
+        self.history = {n: merge(c, recorded.get(n)) for n, c in load_history(self.names, self.log, refresh).items()}
+        today = now_ist().date()
+        latest = Counter(max((c.timestamp.date() for c in s if c.timestamp.date() < today), default=None)
+                         for s in self.history.values())
+        common = latest.most_common(1)[0][0] if latest else None
+        self.log(f"History ready for {len(self.history)} stocks, most up to {common:%d %b %Y}." if common else "No history.")
+
+    def history_gap(self) -> date | None:
+        """The last weekday before today when the completed history has no candle for it (holidays look like gaps too)."""
+        day = now_ist().date()
+        previous = day - timedelta(days=1)
+        while previous.weekday() >= 5:
+            previous -= timedelta(days=1)
+        def missing(candles: Sequence[Candle]) -> bool:
+            done = [c.timestamp.date() for c in candles if c.timestamp.date() < day]
+            return not done or done[-1] < previous
+        stale = sum(missing(c) for c in self.history.values())
+        return previous if missing(self.benchmark) or stale * 2 > len(self.history) else None
 
     # -------------------------------------------------- trading
-    def buy(self, symbol: str, quote: dict, signal: dict) -> None:
+    def buy(self, symbol: str, quote: dict, signal: dict, how: str = "") -> None:
         price = fill_price(quote, "BUY")
         qty = quantity(price, self.state.cash())
         if qty < 1:
@@ -404,13 +431,36 @@ class PaperBot:
         cost = charges(value, "BUY")
         self.state.realized -= cost
         self.state.costs += cost
-        note = f"ALPHA green, RSI {signal['rsi']:.1f}, RS65 {signal['rs65']:+.1f}%"
+        note = f"ALPHA green, RSI {signal['rsi']:.1f}, RS65 {signal['rs65']:+.1f}%" + (f", {how}" if how else "")
         self.state.legs.append(Position(symbol, qty, price, now_ist().isoformat(timespec="seconds"), price,
-                                        signal["ema50"] or 0.0, note))
+                                        signal["ema50"] or 0.0, note,
+                                        float((quote.get("ohlc") or {}).get("close") or 0)))
         self._ledger({"time": now_ist().isoformat(timespec="seconds"), "action": "BUY", "symbol": symbol, "qty": qty,
                       "price": price, "value": round(value, 2), "charges": cost, "pnl": "", "reason": note,
                       "equity": round(self.state.equity(), 2)})
         self.log(f"BUY  {symbol} {qty} @ {price:,.2f} = Rs {value:,.0f} ({note}); exit below {self.state.legs[-1].exit_level:,.2f}")
+
+    def buy_now(self, symbols: list[str]) -> None:
+        """Buy these stocks right away at live prices (asked for by hand), after checking each against the rule."""
+        today = now_ist().date()
+        names = [s.upper() for s in symbols]
+        quotes = self.kite.quotes([NIFTY_KEY] + [f"NSE:{n}" for n in names])
+        if session_day(quotes) != today:
+            raise RuntimeError("the market is not open today: no live prices to buy at")
+        signals = evaluate({n: self.history[n] for n in names if n in self.history}, self.benchmark, quotes, today)
+        for name in names:
+            signal = signals.get(name)
+            if name in self.state.held():
+                self.log(f"MANUAL BUY {name}: already held, skipped.")
+            elif signal is None:
+                self.log(f"MANUAL BUY {name}: no price or history, skipped.")
+            elif not signal["buy"]:
+                self.log(f"MANUAL BUY {name}: does not meet the ALPHA green rule now ({', '.join(signal['red']) or 'RSI/EMA50'}), skipped.")
+            elif len(self.state.legs) >= SLOTS:
+                self.log(f"MANUAL BUY {name}: all {SLOTS} slots are full, skipped.")
+            else:
+                self.buy(name, quotes.get(f"NSE:{name}", {}), signal, "manual buy (asked by hand)")
+        self.state.save(self.state_path)
 
     def sell(self, position: Position, quote: dict, reason: str) -> None:
         price = fill_price(quote, "SELL") or position.last
@@ -434,7 +484,7 @@ class PaperBot:
         started = time.time()
         signals = evaluate(self.history, self.benchmark, quotes, today)
         sell, buy, waiting = plan(self.state.held(), signals)
-        self.log(f"3:20 DECISION: {len(signals)} stocks checked in {time.time() - started:.0f}s; "
+        self.log(f"{now_ist():%H:%M} DECISION: {len(signals)} stocks checked in {time.time() - started:.0f}s; "
                  f"{sum(v['buy'] for v in signals.values())} qualify; sell {len(sell)}, buy {len(buy)}, "
                  f"{len(waiting)} without a free slot.")
         for position in list(self.state.legs):
@@ -463,14 +513,28 @@ class PaperBot:
     def mark_live(self) -> None:
         quotes = self.kite.quotes([NIFTY_KEY] + [p.key for p in self.state.legs])
         for position in self.state.legs:
-            price = ltp(quotes.get(position.key, {}))
+            quote = quotes.get(position.key, {})
+            price = ltp(quote)
             if price > 0:
                 position.last = price
+            previous = float((quote.get("ohlc") or {}).get("close") or 0)
+            if previous > 0:
+                position.prev_close = previous
         self.state.save(self.state_path)
         live = {"time": now_ist().isoformat(timespec="seconds"), "spot": ltp(quotes.get(NIFTY_KEY, {})),
                 "unrealized": round(self.state.unrealized(), 2), "equity": round(self.state.equity(), 2),
                 "cash": round(self.state.cash(), 2), "positions": len(self.state.legs)}
         (self.out / "live.json").write_text(json.dumps(live), encoding="utf-8")
+
+    def log_live(self, today: date) -> None:
+        """One line a minute for the dashboard's live log."""
+        state = self.state
+        held = ", ".join(f"{p.symbol} {(p.last / p.entry - 1) * 100:+.1f}%" for p in state.legs[:10]) or "no stocks"
+        wait = "" if state.last_decision == today.isoformat() else f" · decision at {DECISION_TIME:%H:%M}"
+        if self.every:
+            wait = " · checks every minute"
+        self.log(f"LIVE: {len(state.legs)}/{SLOTS} held ({held}) · open P&L Rs {state.unrealized():+,.0f} · "
+                 f"equity Rs {state.equity():,.0f}{wait}")
 
     def end_of_day(self, today: date) -> None:
         self.mark_live()
@@ -502,7 +566,9 @@ class PaperBot:
         stamp = str(self.kite.quotes([NIFTY_KEY]).get(NIFTY_KEY, {}).get("timestamp") or "")
         return stamp[:10] == today.isoformat()
 
-    def run_session(self) -> None:
+    def run_session(self, every: float | None = None) -> None:
+        """Today's session. Normally one decision at 3:20 pm; with `every` (seconds) a decision that often (test account)."""
+        self.every = every
         today = now_ist().date()
         if today.weekday() >= 5:
             self.log("Weekend: nothing to do.")
@@ -517,14 +583,24 @@ class PaperBot:
         if not self.market_open_today(today):
             self.log("No trading today (holiday): NIFTY price was not updated.")
             return
-        last_mark = 0.0
+        last_mark = last_decide = 0.0
+        refreshed = False
         while now_ist().time() < MARKET_CLOSE:
             try:
-                if now_ist().time() >= DECISION_TIME and self.state.last_decision != today.isoformat():
+                if not refreshed and now_ist().time() >= HISTORY_RETRY_TIME and self.history_gap():
+                    refreshed = True       # Yahoo usually publishes the last session during the day
+                    self.load(refresh=True)
+                if every:
+                    if time.time() - last_decide >= every:
+                        last_decide = time.time()
+                        self.decide(today)
+                        last_mark = 0.0    # show the new positions' prices right away
+                elif now_ist().time() >= DECISION_TIME and self.state.last_decision != today.isoformat():
                     self.decide(today)
                 if time.time() - last_mark >= LIVE_MARK_SECONDS:
                     self.mark_live()
                     last_mark = time.time()
+                    self.log_live(today)
             except Exception as exc:  # keep the session alive; the next poll retries
                 self.log(f"ERROR {type(exc).__name__}: {exc}")
                 time.sleep(15)
@@ -585,6 +661,85 @@ def scan(out_dir: Path = OUT_DIR) -> int:
     return 0
 
 
+# -------------------------------------------------- test run in the live market
+
+TEST_BACKUP = "test_backup"
+TEST_FILES = ("state.json", "trades.csv", "live.json", "signals.json", "daily.csv", "bot.log", "candles.csv")
+TEST_LATEST_END = dt_time(15, 10)    # a test must give the account back before the real 3:20 decision
+
+
+def backup_account(out_dir: Path = OUT_DIR) -> Path:
+    """Copy the paper account aside before a test run (kept if a backup already exists: never overwrite it)."""
+    folder = out_dir / TEST_BACKUP
+    if folder.exists():
+        return folder
+    folder.mkdir(parents=True)
+    present = [name for name in TEST_FILES if (out_dir / name).exists()]
+    for name in present:
+        (folder / name).write_bytes((out_dir / name).read_bytes())
+    (folder / "manifest.json").write_text(json.dumps({"files": present, "saved_at": now_ist().isoformat(timespec="seconds")}),
+                                          encoding="utf-8")
+    return folder
+
+
+def restore_account(out_dir: Path = OUT_DIR) -> bool:
+    """Put the paper account back exactly as it was before the test (files the test created are removed)."""
+    folder = out_dir / TEST_BACKUP
+    manifest = folder / "manifest.json"
+    if not manifest.exists():
+        return False
+    present = set(json.loads(manifest.read_text(encoding="utf-8"))["files"])
+    for name in TEST_FILES:
+        target = out_dir / name
+        if name in present:
+            target.write_bytes((folder / name).read_bytes())
+        elif target.exists():
+            target.unlink()
+    for item in folder.iterdir():
+        item.unlink()
+    folder.rmdir()
+    return True
+
+
+def test_now(minutes: int, out_dir: Path = OUT_DIR) -> int:
+    """Run the 3:20 decision right now on live prices, keep marking prices every minute, then restore the account."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    now = now_ist()
+    if now.weekday() >= 5 or not (MARKET_OPEN <= now.time() < TEST_LATEST_END):
+        print(f"A test runs only while the market is open, before {TEST_LATEST_END:%H:%M} (the real decision is at 3:20 pm).")
+        return 1
+    kite = connect(wait_until_close=False)
+    if kite is None:
+        print("Zerodha session is NOT valid. Log in from the dashboard first.")
+        return 1
+    folder = backup_account(out_dir)
+    end = min(time.time() + minutes * 60,
+              datetime.combine(now.date(), TEST_LATEST_END, tzinfo=now.tzinfo).timestamp())
+    bot = PaperBot(kite, out_dir)
+    bot.log(f"TEST RUN: the paper account was copied to {folder.name}/ and is restored at "
+            f"{datetime.fromtimestamp(end, now.tzinfo):%H:%M}. Virtual money, no real orders.")
+    try:
+        bot.prepare()
+        bot.decide(now.date())
+        while time.time() < end:
+            try:
+                bot.mark_live()
+                bot.log_live(now.date())
+            except Exception as exc:  # keep going; the next minute retries
+                bot.log(f"ERROR {type(exc).__name__}: {exc}")
+            time.sleep(LIVE_MARK_SECONDS)
+    except KeyboardInterrupt:
+        bot.log("TEST RUN interrupted (Ctrl+C).")
+    except BaseException as exc:
+        bot.log(f"TEST RUN stopped by {type(exc).__name__}: {exc}")
+        raise
+    finally:
+        restore_account(out_dir)
+        print("Test finished: the paper account is back as it was before the test.")
+    return 0
+
+
 def check() -> int:
     kite = connect(wait_until_close=False)
     if kite is None:
@@ -604,7 +759,44 @@ def main() -> int:
     parser.add_argument("--report", action="store_true", help="print the paper account and exit")
     parser.add_argument("--check", action="store_true", help="test the Zerodha session, F&O list and quotes")
     parser.add_argument("--scan", action="store_true", help="show today's signals without trading")
+    parser.add_argument("--test-now", type=int, metavar="MINUTES", nargs="?", const=30,
+                        help="test in the live market: decide now, show live positions for MINUTES (default 30), "
+                             "then restore the paper account")
+    parser.add_argument("--restore", action="store_true", help="restore the paper account saved by --test-now")
+    parser.add_argument("--every-minute", action="store_true",
+                        help="the 1-minute test account (paper_trading/alpha_green_1m): the same rules checked every minute")
+    parser.add_argument("--buy", nargs="+", metavar="SYMBOL",
+                        help="buy these stocks now at live prices in the paper account (each must meet the rule); "
+                             "stop the running bot first, it keeps the account in memory")
     args = parser.parse_args()
+    if args.buy:
+        kite = connect(wait_until_close=False)
+        if kite is None:
+            print("Zerodha session is NOT valid. Log in from the dashboard first.")
+            return 1
+        bot = PaperBot(kite)
+        bot.names = sorted({s.upper() for s in args.buy} | set(bot.state.held()))
+        bot.load(refresh=False)
+        if bot.history_gap():
+            bot.load(refresh=True)
+        bot.buy_now(args.buy)
+        report()
+        return 0
+    if args.every_minute:
+        if now_ist().weekday() >= 5:
+            print("Weekend: nothing to do.")
+            return 0
+        kite = connect(wait_until_close=True, out_dir=OUT_DIR_1M)
+        if kite is None:
+            print("No valid Zerodha session today; nothing was done.")
+            return 1
+        PaperBot(kite, OUT_DIR_1M).run_session(every=60.0)
+        return 0
+    if args.restore:
+        print("Paper account restored." if restore_account() else "No test backup to restore.")
+        return 0
+    if args.test_now is not None:
+        return test_now(args.test_now)
     if args.report:
         report()
         return 0
@@ -625,4 +817,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     os.environ.setdefault("SHIV_DISABLE_BACKGROUND_TASKS", "1")
-    sys.exit(main())
+    from strategies.trishul_nifty.paper_bot import run_logged
+    sys.exit(run_logged(main, OUT_DIR_1M if "--every-minute" in sys.argv else OUT_DIR))

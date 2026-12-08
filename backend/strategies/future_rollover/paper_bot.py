@@ -558,4 +558,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     os.environ.setdefault("SHIV_DISABLE_BACKGROUND_TASKS", "1")
-    sys.exit(main())
+    from strategies.trishul_nifty.paper_bot import run_logged
+    sys.exit(run_logged(main, OUT_DIR))

@@ -7,7 +7,7 @@ import { Alert, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { marketNumber, marketSession, money, pnlTone, signedMoney } from "../lib/format";
 import {
-  BOTS, ago, botStatus, dayLabel, isStockRow, legPnl, lots, monthLabel, nextMonday, nextRollover, nextSession, parseIst, prettySymbol, riskLevel,
+  BOTS, MANUAL_BOTS, ago, botStatus, isAlphaBot, dayLabel, isStockRow, legPnl, lots, monthLabel, nextMonday, nextRollover, nextSession, parseIst, prettySymbol, riskLevel,
   rupees, signedPercent, signedRupees, timeLabel, tradeEvents,
   type BotData, type BotId, type BotRecord, type Leg, type Status,
 } from "../lib/paperbot";
@@ -17,6 +17,7 @@ import { useStore } from "../state/store";
 // Read-only: the bots run on their own (Windows scheduled tasks, 9:00 on weekdays).
 
 const POLL_MS = 15000;
+const LIVE_POLL_MS = 5000;     // the Paper account tab: near real time
 const IDS = Object.keys(BOTS) as BotId[];
 
 const percent = (value: number) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(2)}%`;
@@ -55,6 +56,12 @@ function nextDecision(lastDecision?: string, now = new Date()): Date {
 /** One line on what the bot will do next. */
 function nextStep(id: BotId, data: BotData | undefined): string {
   const state = data?.state;
+  if (id === "nifty-intraday") {
+    const leg = state?.legs[0];
+    return leg ? `Holding sold ${prettySymbol(leg.symbol)} · stop ${marketNumber(state?.stop)} · target ${marketNumber(state?.target)}`
+      : `Checks every 5-minute candle 9:30 am – 2:45 pm · ${state?.trades_today || 0}/3 trades today`;
+  }
+  if (id === "alpha-green-1m") return `Checks every minute while running · ${state?.legs.length || 0}/${state?.slots || 10} stocks held`;
   if (id === "alpha-green") {
     return `Next check ${dayLabel(nextDecision(state?.last_decision), true)} 3:20 pm · ${state?.legs.length || 0}/${state?.slots || 10} stocks held`;
   }
@@ -73,8 +80,9 @@ function Readiness({ all }: { all: Partial<Record<BotId, BotData>> }) {
   const { data, brokerId, openDialog } = useStore();
   const broker = data?.brokers?.find(item => item.id === brokerId) || data?.brokers?.find(item => item.broker === "zerodha");
   const session = marketSession();
-  const scheduled = IDS.filter(id => all[id]?.schedule?.enabled).length;
-  const supported = IDS.some(id => all[id]?.schedule?.supported);
+  const auto = IDS.filter(id => !MANUAL_BOTS.includes(id));    // bots started by hand have no task
+  const scheduled = auto.filter(id => all[id]?.schedule?.enabled).length;
+  const supported = auto.some(id => all[id]?.schedule?.supported);
   return (
     <section className="card pb-ready" aria-label="Before the market opens">
       <div className="pb-ready-item">
@@ -94,7 +102,7 @@ function Readiness({ all }: { all: Partial<Record<BotId, BotData>> }) {
       <div className="pb-ready-item">
         <span className={`dot ${!supported ? "" : scheduled === IDS.length ? "good" : "bad"}`} />
         <div>
-          <strong>{!supported ? "Auto-start: Windows only" : `Auto-start ${scheduled}/${IDS.length} bots`}</strong>
+          <strong>{!supported ? "Auto-start: Windows only" : `Auto-start ${scheduled}/${auto.length} bots`}</strong>
           <small>Each bot starts itself at 9:00 on weekdays. Keep this PC switched on.</small>
         </div>
       </div>
@@ -105,12 +113,12 @@ function Readiness({ all }: { all: Partial<Record<BotId, BotData>> }) {
 // ---------------------------------------------------------------- "right now"
 
 /** Where the market is against the stop(s): a track with danger zones, the stops and a live marker. */
-function RangeMeter({ value, valueLabel, low, high, lowLabel, highLabel, entry }: {
-  value: number; valueLabel: string; low?: number; high?: number; lowLabel?: string; highLabel?: string; entry?: number;
+function RangeMeter({ value, valueLabel, low, high, lowLabel, highLabel, entry, minPad = 120 }: {
+  value: number; valueLabel: string; low?: number; high?: number; lowLabel?: string; highLabel?: string; entry?: number; minPad?: number;
 }) {
   const known = [value, low, high, entry].filter((item): item is number => item != null && item > 0);
   let min = Math.min(...known), max = Math.max(...known);
-  const pad = Math.max((max - min) * 0.25, 120);
+  const pad = Math.max((max - min) * 0.25, minPad);
   min -= pad; max += pad;
   const at = (price: number) => `${((price - min) / (max - min)) * 100}%`;
   const breached = (low != null && value <= low) || (high != null && value >= high);
@@ -165,13 +173,44 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
         if (spot && straddle?.strike) meter = <RangeMeter value={spot} valueLabel="NIFTY" entry={straddle.strike} />;
       }
     }
-  } else if (id === "alpha-green") {
+  } else if (id === "nifty-intraday") {
+    const leg = state?.legs[0];
+    const last = state?.last_signal;
+    if (leg) {
+      const sold = leg.kind === "PE" ? "put" : "call";
+      headline = <>Sold the <b>{prettySymbol(leg.symbol)}</b> at {marketNumber(leg.entry)} ({state?.side === "BULL" ? "bullish" : "bearish"} setup). Now <b>{marketNumber(leg.last)}</b>, P&amp;L <b className={pnlTone(legPnl(leg))}>{signedMoney(legPnl(leg))}</b>.</>;
+      body = <>The {sold} is bought back at {marketNumber(state?.stop)} (stop-loss, +30 points) or {marketNumber(state?.target)} (target, −60 points), or at 3:15 pm.</>;
+      meter = <RangeMeter value={leg.last} valueLabel="Premium" low={state?.target} lowLabel="Target" high={state?.stop} highLabel="Stop-loss" entry={leg.entry} minPad={8} />;
+    } else {
+      headline = <>No position. Next check when the current 5-minute candle closes{state?.trades_today ? <> · <b>{state.trades_today}/3</b> trades today</> : null}.</>;
+      body = <>Bullish setup → sell the ATM put; bearish setup → sell the ATM call. Entries 9:30 am – 2:45 pm.</>;
+    }
+    meter = (
+      <>
+        {meter}
+        {last ? (
+          <div className="ni-checks">
+            <small className="muted">Last candle {last.time.slice(11)} · close {marketNumber(last.close)}{last.signal ? ` · ${last.signal === "BULL" ? "BULLISH" : "BEARISH"} SETUP` : ""}</small>
+            <div className="ni-cols">
+              {(["BULL", "BEAR"] as const).map(name => (
+                <ul key={name}>
+                  <li><b>{name === "BULL" ? "Bullish → sell PUT" : "Bearish → sell CALL"}</b> {last.checks[name].filter(([, ok]) => ok).length}/6</li>
+                  {last.checks[name].map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}
+                </ul>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </>
+    );
+  } else if (isAlphaBot(id)) {
     const legs = state?.legs || [];
     const slots = state?.slots || 10;
     const open = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
     const signals = data.signals;
     headline = legs.length
       ? <>Holding <b>{legs.length} of {slots}</b> stocks. Open P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>{state?.cash != null ? <>, cash {money(state.cash)}</> : null}.</>
+      : id === "alpha-green-1m" ? <>No stocks held yet. While it runs, it checks <b>every minute</b>.</>
       : <>No stocks held yet. The next check is <b>{dayLabel(nextDecision(state?.last_decision), true)}</b> at 3:20 pm.</>;
     body = signals ? (
       <>
@@ -180,7 +219,7 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
         {signals.bought.length ? `Bought ${signals.bought.join(", ")}. ` : "Nothing new to buy. "}
         {signals.waiting.length ? `${signals.waiting.length} more qualified but no slot was free: ${signals.waiting.slice(0, 8).map(item => item.symbol).join(", ")}${signals.waiting.length > 8 ? "…" : ""}.` : ""}
       </>
-    ) : <>At 3:20 pm it checks the Cash scanner stocks: it sells closes more than 1% below the 50 EMA, then buys ALPHA green stocks with RSI above 60.</>;
+    ) : <>{id === "alpha-green-1m" ? "Every minute" : "At 3:20 pm"} it checks the Cash scanner stocks: it sells closes more than 1% below the 50 EMA, then buys ALPHA green stocks with RSI above 60.</>;
     const nearest = legs.filter(leg => leg.exit_level).map(leg => ({ leg, gap: (leg.last / leg.exit_level! - 1) * 100 })).sort((a, b) => a.gap - b.gap).slice(0, 3);
     meter = nearest.length ? (
       <ul className="pb-body">
@@ -283,6 +322,117 @@ function Positions({ legs }: { legs: Leg[] }) {
   );
 }
 
+const istDay = (when = new Date()) => when.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });   // "2026-12-08"
+const fillTime = (iso: string) => {
+  const when = parseIst(iso);
+  return when ? when.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).replace(",", "") : iso;
+};
+
+/** ALPHA green's stocks as a broker-style "Active Positions" board: one card, one row per stock. */
+function StockPositions({ id, data }: { id: BotId; data: BotData }) {
+  const legs = data.state?.legs || [];
+  return (
+    <section className="card ap" aria-label="Active positions">
+      <div className="ap-title">
+        <span className="ap-live" aria-hidden="true"><span /></span>
+        <h2>Active Positions</h2>
+        <small className="muted">{legs.length ? `${legs.length} of ${data.state?.slots || 10} slots · live prices every minute` : "Nothing open"}</small>
+      </div>
+      <StockGroup id={id} data={data} />
+    </section>
+  );
+}
+
+/** Active Positions of every ALPHA bot on the overview page: one block per bot, as on a broker's strategy page. */
+function AllStockPositions({ all }: { all: Partial<Record<BotId, BotData>> }) {
+  const bots = IDS.filter(id => isAlphaBot(id) && all[id]);
+  if (!bots.length) return null;
+  const held = bots.reduce((sum, id) => sum + (all[id]?.state?.legs.length || 0), 0);
+  return (
+    <section className="card ap" aria-label="Active positions">
+      <div className="ap-title">
+        <span className="ap-live" aria-hidden="true"><span /></span>
+        <h2>Active Positions</h2>
+        <small className="muted">{held ? `${held} stocks · live prices every minute` : "Nothing open"}</small>
+      </div>
+      {bots.map(id => <StockGroup key={id} id={id} data={all[id]!} link />)}
+    </section>
+  );
+}
+
+function StockGroup({ id, data, link = false }: { id: BotId; data: BotData; link?: boolean }) {
+  const state = data.state;
+  const legs = [...(state?.legs || [])].sort((a, b) => a.opened.localeCompare(b.opened));
+  const today = istDay();
+  const invested = legs.reduce((sum, leg) => sum + leg.entry * leg.qty, 0);
+  const total = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
+  const dayPnl = (leg: Leg) => (leg.opened.slice(0, 10) === today || !leg.prev_close ? leg.last - leg.entry : leg.last - leg.prev_close) * leg.qty;
+  const todayTotal = legs.reduce((sum, leg) => sum + dayPnl(leg), 0);
+  // Trade id = the BUY's row number in the bot's ledger (trades.csv), so it matches the Activity list.
+  const tradeId = (leg: Leg) => {
+    let found = -1;
+    data.trades.forEach((row, index) => { if (row.action === "BUY" && row.symbol === leg.symbol && row.time <= leg.opened) found = index; });
+    return found >= 0 ? String(found + 1) : "—";
+  };
+  return (
+    <div className="ap-group">
+      <header className="ap-head">
+        <span className="ap-mark" aria-hidden="true">{BOTS[id].mark}</span>
+        <div className="ap-name">
+          <strong>{link ? <a href={`#/paperbot/${id}/live`}>{BOTS[id].name}</a> : BOTS[id].name}</strong>
+          <small>Order type: <span className="badge accent">Market</span><span>Product: Delivery (CNC)</span><span>Paper trading</span><span>{legs.length}/{state?.slots || 10} slots</span></small>
+        </div>
+        <div className="ap-sum"><small>Capital invested</small><b className="num">{money(invested)}</b></div>
+        <div className="ap-sum"><small>Today's P&amp;L</small><b className={`num ${pnlTone(todayTotal)}`}>{signedMoney(todayTotal)}</b></div>
+      </header>
+      {legs.length ? (
+        <div className="table-wrap">
+          <table className="ap-table">
+            <thead>
+              <tr><th>T.Id</th><th>Instrument</th><th>Entry</th><th>Exit</th><th className="numeric">LTP</th><th>Trade Status</th><th className="numeric">Profit/Loss</th><th className="numeric">Total P&amp;L</th></tr>
+            </thead>
+            <tbody>
+              {legs.map((leg, index) => {
+                const pnl = legPnl(leg);
+                const roi = leg.entry ? (leg.last / leg.entry - 1) * 100 : 0;
+                const below = leg.exit_level ? leg.last < leg.exit_level : false;
+                return (
+                  <tr key={leg.symbol}>
+                    <td className="ap-id num">{tradeId(leg)}</td>
+                    <td>
+                      <div className="ap-inst">
+                        <div><b>{leg.symbol}</b><small>NSE · Equity · since {dayLabel(parseIst(leg.opened))}</small></div>
+                        <div className="ap-qty"><b className="num">{leg.qty}</b><small>Qty</small></div>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="ap-fill">
+                        <b className="num">{money(leg.entry)}</b><span className="badge buy">Buy</span>
+                        <small className="positive"><span className="dot good" />Successful</small><small className="muted num">{fillTime(leg.opened)}</small>
+                      </div>
+                    </td>
+                    <td className="ap-exit">
+                      <span className="muted">—</span>
+                      {leg.exit_level ? <small className={below ? "negative" : "muted"}>Sells on a close below {money(leg.exit_level)}</small> : null}
+                    </td>
+                    <td className="numeric num">{money(leg.last)}</td>
+                    <td><span className="ap-status"><span className="dot good pulse" />Active</span></td>
+                    <td className={`numeric ${pnlTone(pnl)}`}>
+                      <b className="num">{signedMoney(pnl)}</b>
+                      <small className="ap-roi num">(ROI: {percent(roi)})</small>
+                    </td>
+                    {index === 0 ? <td className={`numeric ap-total ${pnlTone(total)}`} rowSpan={legs.length}><b className="num">{signedMoney(total)}</b></td> : null}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : <div className="empty ap-empty"><span>No stock held. {id === "alpha-green-1m" ? "Every minute while it runs" : "At 3:20 pm"} it buys Cash scanner stocks that turn ALPHA green with RSI above 60.</span></div>}
+    </div>
+  );
+}
+
 function Performance({ id, data }: { id: BotId; data: BotData }) {
   const [table, setTable] = useState(false);
   const money_ = account(id, data);
@@ -372,6 +522,35 @@ function Activity({ data }: { data: BotData }) {
         </ol>
       ) : <div className="empty"><span>No orders yet. They appear here as soon as the bot trades.</span></div>}
       {events.length > 6 ? <div className="card-body" style={{ paddingTop: 0 }}><button type="button" className="btn ghost sm" onClick={() => setAll(value => !value)}>{all ? "Show fewer" : `Show all ${events.length} events`}</button></div> : null}
+    </section>
+  );
+}
+
+/** The bot's own log, newest first, refreshed every few seconds: what it is doing right now. */
+function LiveLog({ data }: { data: BotData }) {
+  const lines = [...data.log].reverse().slice(0, 40).map(line => {
+    const match = line.match(/^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})\] (.*)$/);
+    const text = match ? match[3] : line;
+    const kind = /^BUY\b/.test(text) ? "buy" : /^SELL\b/.test(text) ? "sell" : /ERROR|WARNING/.test(text) ? "warn"
+      : /DECISION|END OF DAY|Session started/.test(text) ? "key" : "";
+    return { time: match ? match[2] : "", text, kind };
+  });
+  return (
+    <section className="card" aria-label="Live log">
+      <div className="card-head">
+        <div><h2><span className="ap-live" aria-hidden="true"><span /></span> Live log</h2><p>What the bot does, as it happens · refreshes every 5 seconds · newest first</p></div>
+      </div>
+      {lines.length ? (
+        <ol className="ll">
+          {lines.map((line, index) => (
+            <li key={`${line.time}-${index}`} className={line.kind}>
+              <time className="num">{line.time}</time>
+              {line.kind === "buy" || line.kind === "sell" ? <span className={`badge ${line.kind}`}>{line.kind === "buy" ? "Buy" : "Sell"}</span> : null}
+              <span>{line.kind === "buy" || line.kind === "sell" ? line.text.replace(/^(BUY|SELL)\s+/, "") : line.text}</span>
+            </li>
+          ))}
+        </ol>
+      ) : <div className="empty"><span>The bot has not run yet today.</span></div>}
     </section>
   );
 }
@@ -591,6 +770,8 @@ const SHAPES: Record<BotId, { good: number[]; bad: number[] }> = {
   trishul: { good: [20, 26, 24, 33, 31, 40, 38, 47, 45, 55, 53, 62, 70], bad: [30, 36, 34, 48, 56, 60, 46, 40, 30, 34, 26, 30, 22] },
   "future-rollover": { good: [42, 50, 44, 52, 46, 51, 43, 50, 45, 52, 47, 50, 46], bad: [40, 42, 40, 44, 43, 50, 58, 66, 72, 80, 84, 90, 94] },
   "alpha-green": { good: [18, 22, 27, 25, 32, 38, 36, 44, 50, 48, 57, 63, 72], bad: [44, 50, 42, 52, 40, 49, 38, 50, 41, 47, 30, 42, 36] },
+  "alpha-green-1m": { good: [18, 22, 27, 25, 32, 38, 36, 44, 50, 48, 57, 63, 72], bad: [44, 50, 42, 52, 40, 49, 38, 50, 41, 47, 30, 42, 36] },
+  "nifty-intraday": { good: [30, 31, 30, 33, 38, 44, 49, 55, 60, 64, 68, 72, 75], bad: [40, 52, 44, 58, 42, 60, 38, 56, 40, 62, 36, 54, 42] },
 };
 
 function Shape({ values, tone }: { values: number[]; tone: "fit" | "misfit" }) {
@@ -682,9 +863,9 @@ export function PaperBotPage() {
 
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), POLL_MS);
+    const timer = setInterval(() => void load(), selected && tab === "live" ? LIVE_POLL_MS : POLL_MS);
     return () => clearInterval(timer);
-  }, [load]);
+  }, [load, selected, tab]);
 
   useEffect(() => {          // the record changes once a day at most: load it once per visit
     let cancelled = false;
@@ -694,7 +875,7 @@ export function PaperBotPage() {
     return () => { cancelled = true; };
   }, []);
 
-  const totals = IDS.reduce((sum, id) => {
+  const totals = IDS.filter(id => id !== "alpha-green-1m").reduce((sum, id) => {   // the test account is not real capital
     const value = account(id, all[id]);
     return { capital: sum.capital + value.capital, change: sum.change + value.change };
   }, { capital: 0, change: 0 });
@@ -736,7 +917,8 @@ export function PaperBotPage() {
               <RightNow id={selected} data={data} />
               <Performance id={selected} data={data} />
             </div>
-            <Positions legs={data.state?.legs || []} />
+            {isAlphaBot(selected) ? <StockPositions id={selected} data={data} /> : <Positions legs={data.state?.legs || []} />}
+            <LiveLog data={data} />
             <Activity data={data} />
           </div>
         )}
@@ -769,6 +951,8 @@ export function PaperBotPage() {
       <div className="bc-grid">
         {IDS.map(id => <BotCard key={id} id={id} data={all[id]} record={records[id]} />)}
       </div>
+
+      <AllStockPositions all={all} />
     </>
   );
 }

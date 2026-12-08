@@ -81,6 +81,19 @@ def rollover_target(year: int, month: int) -> date:
     return target
 
 
+def next_month(day: date) -> tuple[int, int]:
+    return (day.year + 1, 1) if day.month == 12 else (day.year, day.month + 1)
+
+
+def current_cycle_start(today: date) -> date:
+    """The rollover day that opened the cycle running today (this month's after it, else last month's)."""
+    this = rollover_target(today.year, today.month)
+    if today >= this:
+        return this
+    year, month = (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
+    return rollover_target(year, month)
+
+
 def roll_due(today: date, last_roll_month: str | None) -> bool:
     """True on this month's rollover day, or on a later session up to the 22nd
     when the rollover has not happened yet (holiday on the 15th, or bot not running)."""
@@ -250,6 +263,17 @@ class Kite:
         return result
 
     def daily_closes(self, token: int, days: int = 400) -> list[tuple[date, float]]:
+        """Daily closes from Zerodha's historical API; when the app has no access to it (403), NIFTY 50's
+        daily closes from Yahoo Finance instead (the only token the bots ask for is the NIFTY 50 index)."""
+        try:
+            return self._zerodha_daily_closes(token, days)
+        except requests.HTTPError:
+            from strategies.alpha import backtest as alpha_bt
+
+            candles = alpha_bt.download(alpha_bt.BENCHMARK, refresh=True)
+            return [(c.timestamp.date(), float(c.close)) for c in candles[-days:]]
+
+    def _zerodha_daily_closes(self, token: int, days: int) -> list[tuple[date, float]]:
         end = now_ist().replace(tzinfo=None)
         start = end - timedelta(days=days)
         response = self.session.get(
@@ -344,7 +368,10 @@ class PaperBot:
         return pnl - cost
 
     # -------------------------------------------------- strategy steps
-    def rollover(self, today: date) -> None:
+    def rollover(self, today: date, cycle_start: date | None = None) -> None:
+        """Close the old cycle and open a new one. `cycle_start` (a past rollover day) opens that cycle late,
+        mid-cycle: same expiry and label as if the bot had rolled on that day, so the next rollover still happens."""
+        start = cycle_start or today
         if self.state.legs:
             quotes = self.kite.quotes([leg.key for leg in self.state.legs])
             for leg in list(self.state.legs):
@@ -355,7 +382,7 @@ class PaperBot:
 
         rows = self._contracts()
         futures = [row for row in rows if row["instrument_type"] == "FUT"]
-        expiry = cycle_expiry([date.fromisoformat(row["expiry"]) for row in futures], today)
+        expiry = cycle_expiry([date.fromisoformat(row["expiry"]) for row in futures], start)
         future = next(row for row in futures if date.fromisoformat(row["expiry"]) == expiry)
         fut_key = f"NFO:{future['tradingsymbol']}"
         quotes = self.kite.quotes([SPOT_KEY, fut_key])
@@ -380,11 +407,12 @@ class PaperBot:
                                     for row in hedge_rows if row["instrument_type"] == "PE"], target)[0]
 
         self.state.cycle = Cycle(
-            cycle_id=f"{today:%Y-%m}", start=now_ist().isoformat(timespec="seconds"),
+            cycle_id=f"{start:%Y-%m}", start=now_ist().isoformat(timespec="seconds"),
             expiry=expiry.isoformat(), direction=direction, spot=spot, ema=round(ema, 2),
             future_entry=0.0, sold_premium=0.0, stop=0.0,
         )
-        self.log(f"NEW CYCLE {today:%Y-%m}: NIFTY {spot:.2f} vs daily EMA50 {ema:.2f} -> {direction}, expiry {expiry}")
+        late = f" (started late, mid-cycle; the next rollover is {rollover_target(*next_month(start))})" if cycle_start else ""
+        self.log(f"NEW CYCLE {start:%Y-%m}: NIFTY {spot:.2f} vs daily EMA50 {ema:.2f} -> {direction}, expiry {expiry}{late}")
         side = 1 if direction == "LONG" else -1
         # Hedges first, then the future, then the sold option (as the live order sequence would).
         self.open_leg("HEDGE10_CE", hedge_ce, 1, quotes[f"NFO:{hedge_ce['tradingsymbol']}"])
@@ -394,7 +422,7 @@ class PaperBot:
         cycle = self.state.cycle
         cycle.future_entry, cycle.sold_premium = fut_leg.entry, sold_leg.entry
         cycle.stop = round(fut_leg.entry - side * sold_leg.entry, 2)
-        self.state.last_roll_month = f"{today:%Y-%m}"
+        self.state.last_roll_month = f"{start:%Y-%m}"
         self.log(f"STOP set on the future at {cycle.stop:.2f}")
         self.state.save(self.state_path)
 
@@ -503,7 +531,9 @@ class PaperBot:
         stamp = str(self.kite.quotes([SPOT_KEY]).get(SPOT_KEY, {}).get("timestamp") or "")
         return stamp[:10] == today.isoformat()
 
-    def run_session(self) -> None:
+    def run_session(self, start_now: bool = False) -> None:
+        """Today's session. `start_now`: with no open cycle, enter the current cycle right away instead of waiting
+        for the next rollover day (it is then rolled as usual on that day)."""
         now = now_ist()
         today = now.date()
         if today.weekday() >= 5:
@@ -520,6 +550,9 @@ class PaperBot:
             try:
                 if now_ist().time() >= ENTRY_TIME and roll_due(today, self.state.last_roll_month):
                     self.rollover(today)
+                elif start_now and self.state.cycle is None and now_ist().time() >= ENTRY_TIME:
+                    start_now = False
+                    self.rollover(today, cycle_start=current_cycle_start(today))
                 self.check_stop()
                 if time.time() - last_mark >= LIVE_MARK_SECONDS:  # feed the dashboard's "Paper bot" page
                     self.mark_live()
@@ -545,6 +578,31 @@ def note_waiting(out_dir: Path) -> None:
     with (out_dir / "bot.log").open("a", encoding="utf-8") as handle:
         handle.write(f"[{now_ist():%Y-%m-%d %H:%M:%S}] Waiting for Zerodha login (log in from the dashboard). "
                      "Retrying in 2 minutes.\n")
+
+
+def run_logged(main, out_dir: Path) -> int:
+    """Run a bot's main() and write how it ended to its bot.log. The scheduled task starts the bots with pythonw,
+    which has no console: without this a crash leaves no trace (the task only shows "Last Result: 1")."""
+    import traceback
+
+    def note(message: str) -> None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with (out_dir / "bot.log").open("a", encoding="utf-8") as handle:
+            handle.write(f"[{now_ist():%Y-%m-%d %H:%M:%S}] {message}\n")
+
+    try:
+        code = main()
+    except KeyboardInterrupt:
+        note("STOPPED by hand (Ctrl+C).")
+        return 130
+    except BaseException as exc:
+        if isinstance(exc, SystemExit) and exc.code in (0, None):
+            return 0
+        note(f"CRASHED: {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+        raise
+    if code:
+        note(f"Exited with code {code} (see the lines above; 1 usually means no Zerodha login before 3:30 pm).")
+    return code or 0
 
 
 def connect(wait_until_close: bool, out_dir: Path | None = None) -> Kite | None:
@@ -613,6 +671,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--report", action="store_true", help="print the paper account and exit")
     parser.add_argument("--check", action="store_true", help="test the Zerodha session and contract selection")
+    parser.add_argument("--start-now", action="store_true",
+                        help="with no open cycle, enter the current monthly cycle now instead of waiting for the 15th")
     args = parser.parse_args()
     if args.report:
         report()
@@ -626,10 +686,10 @@ def main() -> int:
     if kite is None:
         print("No valid Zerodha session today; nothing was done.")
         return 1
-    PaperBot(kite).run_session()
+    PaperBot(kite).run_session(start_now=args.start_now)
     return 0
 
 
 if __name__ == "__main__":
     os.environ.setdefault("SHIV_DISABLE_BACKGROUND_TASKS", "1")
-    sys.exit(main())
+    sys.exit(run_logged(main, OUT_DIR))

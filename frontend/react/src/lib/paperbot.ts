@@ -1,11 +1,15 @@
 // Paper-trading bots: data shapes and plain-language helpers for the Paper bots page.
 import { marketSession } from "./format";
 
-export type BotId = "trishul" | "future-rollover" | "alpha-green";
+export type BotId = "trishul" | "future-rollover" | "alpha-green" | "alpha-green-1m" | "nifty-intraday";
+/** Bots started by hand: no 9:00 auto-start task. */
+export const MANUAL_BOTS: BotId[] = ["alpha-green-1m", "nifty-intraday"];
+/** The ALPHA green stock bots: the official one and the 1-minute test account. */
+export const isAlphaBot = (id: BotId) => id === "alpha-green" || id === "alpha-green-1m";
 
 export interface Leg {
   role: string; symbol: string; kind: string; strike: number | null; expiry: string; side: number; qty: number; entry: number; opened: string; last: number;
-  ema50?: number; exit_level?: number; entry_note?: string;    // equity positions (ALPHA green)
+  ema50?: number; exit_level?: number; entry_note?: string; prev_close?: number;    // equity positions (ALPHA green)
 }
 export interface Cycle { cycle_id: string; start: string; expiry: string; direction: string; spot: number; ema: number; future_entry: number; sold_premium: number; stop: number; stop_hit: string; notes: string[] }
 export interface Week {
@@ -17,6 +21,9 @@ export interface BotState {
   capital: number; realized: number; costs: number; legs: Leg[]; started: string; saved_at?: string;
   cycle?: Cycle | null; week?: Week | null; pair?: Pair | null; last_roll_month?: string | null;
   cash?: number; invested?: number; slots?: number; slot_size?: number; last_decision?: string;
+  // NIFTY intraday option selling
+  side?: "" | "BULL" | "BEAR"; stop?: number; target?: number; trades_today?: number;
+  last_signal?: { time: string; close: number; signal: string; checks: Record<"BULL" | "BEAR", [string, boolean][]> };
 }
 export interface Live { time: string; spot: number; unrealized: number; equity: number; near_future?: number; far_future?: number; cash?: number; positions?: number }
 export interface Schedule { supported: boolean; enabled: boolean; status?: string; next_run?: string; last_run?: string; last_result?: string }
@@ -106,6 +113,49 @@ export const BOTS: Record<BotId, BotProfile> = {
       "BUY: every ALPHA box green (RS 123 and VWAP ignored), RSI above 60, price above the 50 EMA. The same rule for re-entries.",
       "₹10 lakh in 10 slots of ₹1 lakh. With more buys than free slots, the strongest RS 65 (against NIFTY) goes first.",
       "Delivery trades held for days to months; no intraday stop-loss.",
+    ],
+  },
+  "alpha-green-1m": {
+    name: "ALPHA green · 1-minute test", short: "ALPHA 1-min test", style: "Test account · same rules every minute", capital: 1000000, folder: "alpha_green_1m",
+    mark: "α1", instruments: ["Cash scanner stocks"], market: "stock", direction: "Directional", kind: "Equity test account, long only", cadence: "Every minute (started by hand)",
+    backtestNote: "the backtest of the official ALPHA green rules (one decision a day at the close), so it does not describe this every-minute test",
+    summary: "A test account: the ALPHA green buy and sell rules checked every minute on live prices, to watch orders happen in real time.",
+    description: "A separate paper account for watching the strategy work live. Every minute it applies the ALPHA green rules to the Cash scanner stocks, with the live price standing in for today's close: it sells stocks more than 1% below their 50 EMA, then buys ALPHA green stocks with RSI above 60, up to 10 stocks of ₹1 lakh. It does not change the official bot, which decides once at 3:20 pm.",
+    builtFor: { title: "Seeing the bot work", points: ["Orders and prices in real time", "Checking the screens and the order flow", "Comparing with the official 3:20 decision"] },
+    struggles: { title: "Not a trading plan", points: ["Mid-day prices are not the close the rules were built for", "A stock can flip in and out on the same day", "Results do not match the backtest"] },
+    risks: [
+      "Not the tested strategy: decisions on mid-day prices can buy and sell on noise.",
+      "Started by hand each day; it has no auto-start.",
+    ],
+    steps: [
+      "Stocks checked: the latest Cash scanner result, plus the stocks already held.",
+      "Every minute it reads each stock's daily ALPHA indicator, using the live price as today's close.",
+      "SELL: a stock it holds that is more than 1% below its 50 EMA.",
+      "BUY: every ALPHA box green (RS 123 and VWAP ignored), RSI above 60, price above the 50 EMA.",
+      "₹10 lakh in 10 slots of ₹1 lakh; strongest RS 65 first.",
+      "Start it with: python -m strategies.alpha.paper_bot --every-minute (from backend).",
+    ],
+  },
+  "nifty-intraday": {
+    name: "NIFTY Intraday (option selling)", short: "NIFTY Intraday", style: "Intraday · directional option selling", capital: 200000, folder: "nifty_intraday",
+    mark: "NI", instruments: ["NIFTY"], market: "NIFTY", direction: "Directional", kind: "Sells ATM put or call, 5-minute candles", cadence: "Intraday, 9:30 am – 3:15 pm",
+    backtestNote: "no backtest: there is no intraday option price history to test on, so only paper-trading days are shown",
+    summary: "Sells the ATM put on a strong bullish 5-minute setup, or the ATM call on a strong bearish one. Stop-loss 30 points, target 60 points on the premium (2:1).",
+    description: "Every 5 minutes it checks NIFTY's RSI, MACD, Supertrend, 20 EMA and ADX. Bullish (RSI above 70, MACD above 0, Supertrend up, above the 20 EMA, ADX above 25, NIFTY up on the day): it sells one lot of the at-the-money put. Bearish (RSI below 30, MACD below 0, Supertrend down, below the 20 EMA, ADX above 25, NIFTY down on the day): it sells the at-the-money call. It buys the option back when the premium rises 30 points (stop-loss) or falls 60 points (target), and closes everything at 3:15 pm.",
+    builtFor: { title: "Strong one-way intraday moves", points: ["Trend days with rising ADX", "Momentum that keeps going after the signal", "Moves that also crush the sold option's time value"] },
+    struggles: { title: "Spikes and reversals", points: ["Sharp reversals right after RSI peaks", "Range days: the setup is rare", "News spikes that jump past the stop-loss"] },
+    risks: [
+      "Selling options: a fast move against the position can fill well beyond the 30-point stop-loss, especially on expiry day.",
+      "RSI above 70 or below 30 is often near the end of a move, so reversals hit the stop.",
+      "Needs about ₹1.2-1.5 lakh margin per lot when trading for real.",
+    ],
+    steps: [
+      "Indicators on 5-minute NIFTY candles: RSI 14, MACD (12, 26, 9), Supertrend (10, 3), EMA 20, ADX 14.",
+      "BULLISH: RSI > 70, MACD > 0, Supertrend up, close > EMA 20, ADX > 25, NIFTY above yesterday's close → sell 1 lot ATM PUT.",
+      "BEARISH: RSI < 30, MACD < 0, Supertrend down, close < EMA 20, ADX > 25, NIFTY below yesterday's close → sell 1 lot ATM CALL.",
+      "Nearest weekly expiry (the next one on expiry day); strike nearest to NIFTY.",
+      "Exit on the premium: stop-loss +30 points, target −60 points (sold 190 → stop 220, target 130). Square-off at 3:15 pm.",
+      "Entries 9:30 am – 2:45 pm, one position at a time, at most 3 trades a day.",
     ],
   },
 };
@@ -205,12 +255,17 @@ export function botStatus(data: BotData, now = new Date()): Status {
   const live = parseIst(data.live?.time);
   const log = lastLog(data);
   const minutes = (date: Date | null) => date ? (now.getTime() - date.getTime()) / 60000 : Infinity;
-  if (schedule?.supported && !schedule.enabled) {
+  const session = marketSession(now);
+  const manual = schedule?.supported && !schedule.enabled;
+  // A bot started by hand still reports live prices: show it as live, and only then warn about auto-start.
+  if (session.open && minutes(live) <= 3) {
+    return { tone: "good", label: "Live", pulse: true,
+      detail: `Watching the market · prices updated ${ago(live, now)}${manual ? " · started by hand today (auto-start is off)" : ""}` };
+  }
+  if (manual) {
     return { tone: "bad", label: "Auto-start off", detail: "The 9:00 weekday task is missing or disabled, so the bot will not run." };
   }
-  const session = marketSession(now);
   if (session.open) {
-    if (minutes(live) <= 3) return { tone: "good", label: "Live", detail: `Watching the market · prices updated ${ago(live, now)}`, pulse: true };
     if (/Waiting for Zerodha login/.test(log.text) && minutes(log.at) <= 5) {
       return { tone: "warn", label: "Needs Zerodha login", detail: "Log in to Zerodha from the dashboard. The bot checks again every 2 minutes." };
     }
@@ -252,6 +307,10 @@ export function tradeEvents(trades: Row[]): TradeEvent[] {
     else if (has(/^WEEKLY_ROLL$/)) { title = "Weekly roll: last week's options closed, new week opened"; tone = "accent"; }
     else if (has(/^MONTHLY_ROLL$/)) { title = "Futures rolled to the next month"; tone = "accent"; }
     else if (has(/^HEDGE40_|^STRADDLE_/)) { title = "Stop follow-up: straddle sold with 40% hedges"; tone = "warn"; }
+    else if (has(/^TARGET$/)) { title = "Target hit: option bought back 60 points lower"; tone = "good"; }
+    else if (has(/^SQUARE_OFF$/)) { title = "3:15 pm square-off"; tone = "idle"; }
+    else if (has(/^SELL_PE$/)) { title = "Bullish setup: sold the ATM put"; tone = "accent"; }
+    else if (has(/^SELL_CE$/)) { title = "Bearish setup: sold the ATM call"; tone = "accent"; }
     if (rows.every(isStockRow)) {          // ALPHA green: stock delivery orders at the 3:20 decision
       const sold = rows.filter(row => row.action === "SELL").map(row => row.symbol);
       const bought = rows.filter(row => row.action === "BUY").map(row => row.symbol);

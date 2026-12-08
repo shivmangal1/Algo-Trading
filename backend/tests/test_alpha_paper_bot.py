@@ -113,6 +113,44 @@ class RecordedCandleTests(unittest.TestCase):
             self.assertEqual([c.close for c in pb.merge(yahoo, recorded["ABC"])], [100.0, 107.0])
 
 
+class HistoryGapTests(unittest.TestCase):
+    def test_gap_when_most_stocks_miss_the_last_session(self):
+        days = lambda *ds: [Candle(datetime(2026, 12, d), 1, 1, 1, 1, 1) for d in ds]
+        original = pb.now_ist
+        pb.now_ist = lambda: datetime(2026, 12, 8, 11, 0)          # Tuesday: the last session is Monday 7 Dec
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                bot = pb.PaperBot(None, Path(folder))
+                bot.benchmark = days(4, 7, 8)
+                bot.history = {"A": days(4), "B": days(4), "C": days(4, 7)}
+                self.assertEqual(bot.history_gap(), date(2026, 12, 7))     # 2 of 3 stocks stop at Friday
+                bot.history = {"A": days(4, 7, 8), "B": days(4, 7), "C": days(4)}
+                self.assertIsNone(bot.history_gap())                       # today's partial candle doesn't count
+                bot.benchmark = days(4)
+                self.assertEqual(bot.history_gap(), date(2026, 12, 7))
+        finally:
+            pb.now_ist = original
+
+
+class TestRunTests(unittest.TestCase):
+    def test_restore_puts_the_account_back_exactly(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            (out / "state.json").write_text('{"legs": []}', encoding="utf-8")
+            (out / "bot.log").write_text("old\n", encoding="utf-8")
+            pb.backup_account(out)
+            (out / "state.json").write_text('{"legs": ["TEST"]}', encoding="utf-8")
+            (out / "bot.log").write_text("old\ntest\n", encoding="utf-8")
+            (out / "trades.csv").write_text("time,action\n", encoding="utf-8")      # created by the test
+            pb.backup_account(out)                                                   # a second call keeps the first copy
+            self.assertTrue(pb.restore_account(out))
+            self.assertEqual((out / "state.json").read_text(encoding="utf-8"), '{"legs": []}')
+            self.assertEqual((out / "bot.log").read_text(encoding="utf-8"), "old\n")
+            self.assertFalse((out / "trades.csv").exists())
+            self.assertFalse((out / pb.TEST_BACKUP).exists())
+            self.assertFalse(pb.restore_account(out))
+
+
 class AccountTests(unittest.TestCase):
     def test_buy_then_sell_books_pnl_after_charges(self):
         with tempfile.TemporaryDirectory() as folder:

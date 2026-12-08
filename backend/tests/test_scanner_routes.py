@@ -38,7 +38,7 @@ class ScannerRouteTests(unittest.TestCase):
             app=app, login_required=lambda fn: fn, request=request, jsonify=jsonify, Any=Any, json=json,
             threading=threading, datetime=datetime, KiteConnect=FakeKite, Broker=object,
             SCANNER_RESULT_PATHS={segment: Path(self.folder.name) / "cache" / f"{segment}_scanner.json"
-                                  for segment in ("fno", "cash")},
+                                  for segment in ("fno", "cash", "alpha")},
             db=SimpleNamespace(session=SimpleNamespace(get=lambda model, broker_id: self.broker)),
         )
         exec(compile(ast.Module(body=body, type_ignores=[]), "routes", "exec"), self.namespace)
