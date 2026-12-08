@@ -1,7 +1,11 @@
-/** The two universes the same scan runs on: stocks with futures, or every NSE cash stock. */
-export type ScanSegment = "fno" | "cash";
+/** The momentum scan on stocks with futures or every NSE cash stock, and the ALPHA green strategy's signals. */
+export type ScanSegment = "fno" | "cash" | "alpha";
 
 export const SEGMENT_INFO: Record<ScanSegment, { tab: string; universe: string; subtitle: string; duration: string }> = {
+  alpha: {
+    tab: "Alpha", universe: "F&O and Cash scanner stocks", duration: "1 to 2 minutes",
+    subtitle: "The ALPHA green strategy today: stocks it buys, sells or holds (F&O stocks and your Cash scanner list).",
+  },
   fno: {
     tab: "F&O", universe: "F&O stocks", duration: "about a minute",
     subtitle: "F&O stocks in an uptrend that closed strong today, on daily candles.",
@@ -47,6 +51,31 @@ export interface ScanMatch {
   zone?: Zone | null;
   /** The stock also has futures and options (always true on the F&O scan). */
   fno?: boolean;
+  // ALPHA tab only (backend/strategies/alpha/scanner.py)
+  signal?: AlphaSignal;
+  since?: string;              // the strategy's buy date of the current/last trade
+  entry?: number;
+  trade_pct?: number;          // return since that buy
+  exit_level?: number | null;  // EMA 50 − 1%
+  exit_gap_pct?: number | null;
+  rsi?: number | null;
+  rs65?: number | null;
+  red?: string[];
+  held_by_bot?: boolean;
+}
+
+export type AlphaSignal = "BUY" | "SELL" | "HOLD";
+export const SIGNAL_RANK: Record<AlphaSignal, number> = { BUY: 3, SELL: 2, HOLD: 1 };
+
+/** The ALPHA tab's rows as CSV. */
+export function alphaCsv(rows: ScanMatch[]): string {
+  const header = ["Symbol", "Name", "Signal", "Close", "% Change", "Bought on", "Buy price", "Trade %", "Exit level", "% above exit", "RSI", "RS-65 %", "F&O"];
+  const quote = (text: string) => /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  const lines = rows.map(row => [
+    row.symbol, row.name || "", row.signal || "", row.close.toFixed(2), row.change_pct.toFixed(2), row.since || "", row.entry ?? "",
+    row.trade_pct ?? "", row.exit_level ?? "", row.exit_gap_pct ?? "", row.rsi ?? "", row.rs65 ?? "", row.fno ? "Yes" : "No",
+  ].map(value => quote(String(value))).join(","));
+  return [header.join(","), ...lines].join("\n");
 }
 
 export interface ScanResult {
@@ -59,6 +88,7 @@ export interface ScanResult {
   rsPeriod: number;
   matches: ScanMatch[];
   scannedAt?: string;
+  counts?: Partial<Record<AlphaSignal, number>>;
 }
 
 export interface SegmentSummary { running: boolean; matches?: number; scannedAt?: string | null; session?: string | null }
@@ -103,13 +133,15 @@ export function matchesCsv(rows: ScanMatch[], rsPeriod: number): string {
 }
 
 export type Zone = "Super Bullish" | "Bullish" | "Mild Bullish";
-export type ScanSortKey = "symbol" | "name" | "close" | "change_pct" | "volume" | "turnover50" | "rs" | "rs51" | "rs21" | "zone";
+export type ScanSortKey = "symbol" | "name" | "close" | "change_pct" | "volume" | "turnover50" | "rs" | "rs51" | "rs21" | "zone"
+  | "signal" | "since" | "trade_pct" | "exit_gap_pct" | "rsi" | "rs65";
 
 /** Strongest zone first when sorting largest-first. */
 export const ZONE_RANK: Record<Zone, number> = { "Super Bullish": 3, Bullish: 2, "Mild Bullish": 1 };
 
 function sortValue(row: ScanMatch, key: ScanSortKey): string | number | null | undefined {
   if (key === "zone") return row.zone ? ZONE_RANK[row.zone] : null;
+  if (key === "signal") return row.signal ? SIGNAL_RANK[row.signal] * 1e6 + (row.rs65 ?? 0) : null;
   return row[key];
 }
 export interface ScanSort { key: ScanSortKey; direction: "asc" | "desc" }
@@ -136,7 +168,7 @@ export function visibleMatches(matches: ScanMatch[], query: string, sort: ScanSo
 /** Text columns start A to Z; number columns start with the largest. */
 export function nextSort(current: ScanSort, key: ScanSortKey): ScanSort {
   if (current.key === key) return { key, direction: current.direction === "asc" ? "desc" : "asc" };
-  return { key, direction: key === "symbol" || key === "name" ? "asc" : "desc" };
+  return { key, direction: key === "symbol" || key === "name" || key === "exit_gap_pct" ? "asc" : "desc" };
 }
 
 /** Whole number with Indian digit grouping, as Chartink shows volume: 1,23,45,678. */

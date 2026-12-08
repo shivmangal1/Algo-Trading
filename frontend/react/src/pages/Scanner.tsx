@@ -5,16 +5,52 @@ import { Alert, Spinner } from "../components/ui";
 import { api, postJson } from "../lib/api";
 import { marketNumber } from "../lib/format";
 import {
-  DEFAULT_SORT, SEGMENT_INFO, crore, durationText, indianInteger, matchesCsv, nextSort, scanProgress, secondsLeft, signedPercent, tradingViewUrl,
+  DEFAULT_SORT, SEGMENT_INFO, alphaCsv, crore, durationText, indianInteger, matchesCsv, nextSort, scanProgress, secondsLeft, signedPercent, tradingViewUrl,
   visibleMatches,
-  type ScanMatch, type ScanSegment, type ScanSortKey, type ScannerStatus, type Zone,
+  type AlphaSignal, type ScanMatch, type ScanSegment, type ScanSort, type ScanSortKey, type ScannerStatus, type Zone,
 } from "../lib/scanner";
 import { useStore } from "../state/store";
 
 interface Column { key: ScanSortKey; label: string; numeric?: boolean; title?: string }
 
 const POLL_MS = 1000;
-const SEGMENTS: ScanSegment[] = ["fno", "cash"];
+const SEGMENTS: ScanSegment[] = ["fno", "cash", "alpha"];
+const ALPHA_SORT: ScanSort = { key: "signal", direction: "desc" };
+const sortFor = (segment: ScanSegment) => (segment === "alpha" ? ALPHA_SORT : DEFAULT_SORT);
+
+const ALPHA_COLUMNS: Column[] = [
+  { key: "name", label: "Stock name" },
+  { key: "symbol", label: "Symbol" },
+  { key: "signal", label: "Signal", title: "BUY: the strategy buys today. SELL: it sells today. HOLD: bought earlier, still above the exit level." },
+  { key: "close", label: "Close", numeric: true },
+  { key: "change_pct", label: "% Chg", numeric: true },
+  { key: "since", label: "Bought on", title: "The strategy's buy date of this trade" },
+  { key: "trade_pct", label: "Trade %", numeric: true, title: "Return from that buy to today's close" },
+  { key: "exit_gap_pct", label: "Exit level", numeric: true, title: "Sell on a close below EMA 50 − 1%; the % is how far the price is above it" },
+  { key: "rsi", label: "RSI", numeric: true },
+  { key: "rs65", label: "RS-65", numeric: true, title: "Relative strength vs Nifty 50 over 65 sessions" },
+];
+
+/** Signal filter on the ALPHA tab: today's buys and sells by default. */
+type SignalFilter = "today" | AlphaSignal | "all";
+const SIGNAL_FILTERS: { value: SignalFilter; label: string; test: (signal?: AlphaSignal) => boolean }[] = [
+  { value: "today", label: "Buy + Sell today", test: s => s === "BUY" || s === "SELL" },
+  { value: "BUY", label: "Buy", test: s => s === "BUY" },
+  { value: "SELL", label: "Sell", test: s => s === "SELL" },
+  { value: "HOLD", label: "Holding", test: s => s === "HOLD" },
+  { value: "all", label: "All", test: () => true },
+];
+const SIGNAL_BADGE: Record<AlphaSignal, { label: string; className: string }> = {
+  BUY: { label: "Buy today", className: "badge buy" },
+  SELL: { label: "Sell today", className: "badge sell" },
+  HOLD: { label: "Holding", className: "badge accent" },
+};
+
+function dayShort(value?: string) {
+  if (!value) return "—";
+  const day = new Date(`${value}T00:00:00`);
+  return Number.isNaN(day.getTime()) ? value : day.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "2-digit" });
+}
 const SEGMENT_KEY = "shiv-scanner-segment";
 const SUPER_KEY = "shiv-scanner-super-only";
 
@@ -77,8 +113,8 @@ const hasFno = (match: ScanMatch, segment: ScanSegment) => match.fno ?? segment 
 
 function initialSegment(): ScanSegment {
   const linked = location.hash.split("/")[2];                    // #/scanner/cash
-  const saved = linked === "cash" || linked === "fno" ? linked : localStorage.getItem(SEGMENT_KEY);
-  return saved === "cash" ? "cash" : "fno";
+  const saved = linked === "cash" || linked === "fno" || linked === "alpha" ? linked : localStorage.getItem(SEGMENT_KEY);
+  return saved === "cash" || saved === "alpha" ? saved : "fno";
 }
 
 export function ScannerPage() {
@@ -87,7 +123,8 @@ export function ScannerPage() {
   const [status, setStatus] = useState<ScannerStatus | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState(DEFAULT_SORT);
+  const [sort, setSort] = useState<ScanSort>(() => sortFor(initialSegment()));
+  const [signalFilter, setSignalFilter] = useState<SignalFilter>("today");
   const [fnoOnly, setFnoOnly] = useState(false);
   const [superOnly, setSuperOnly] = useState(() => localStorage.getItem(SUPER_KEY) === "1");
   const [busy, setBusy] = useState<"start" | "stop" | null>(null);
@@ -119,6 +156,7 @@ export function ScannerPage() {
     setStatus(null);
     setQuery("");
     setFnoOnly(false);
+    setSort(sortFor(next));
   };
 
   const run = useCallback(async () => {
@@ -180,8 +218,16 @@ export function ScannerPage() {
   const running = Boolean(status?.running);
   const otherRunning = SEGMENTS.find(name => name !== segment && status?.segments?.[name]?.running);
   const result = status?.result || null;
-  const pool = useMemo(() => (result?.matches || []).filter(row =>
-    (!fnoOnly || hasFno(row, segment)) && (!superOnly || row.zone === "Super Bullish")), [result, fnoOnly, superOnly, segment]);
+  const isAlpha = segment === "alpha";
+  const pool = useMemo(() => {
+    const signalTest = SIGNAL_FILTERS.find(item => item.value === signalFilter)!.test;
+    return (result?.matches || []).filter(row => (!fnoOnly || hasFno(row, segment))
+      && (isAlpha ? signalTest(row.signal) : (!superOnly || row.zone === "Super Bullish")));
+  }, [result, fnoOnly, superOnly, segment, isAlpha, signalFilter]);
+  const signalCount = (filter: SignalFilter) => {
+    const test = SIGNAL_FILTERS.find(item => item.value === filter)!.test;
+    return (result?.matches || []).filter(row => test(row.signal) && (!fnoOnly || hasFno(row, segment))).length;
+  };
   // Each count reflects the other filter, so it says how many rows ticking this box will show.
   const superCount = (result?.matches || []).filter(row => row.zone === "Super Bullish" && (!fnoOnly || hasFno(row, segment))).length;
   const toggleSuper = (checked: boolean) => {
@@ -189,13 +235,15 @@ export function ScannerPage() {
     setSuperOnly(checked);
   };
   const rows = useMemo(() => visibleMatches(pool, query, sort), [pool, query, sort]);
-  const headers = columns(result?.rsPeriod || 123);
+  const headers = isAlpha ? ALPHA_COLUMNS : columns(result?.rsPeriod || 123);
   const percent = status ? scanProgress(status) : 0;
   const left = status && running ? secondsLeft(status) : null;
-  const fnoCount = segment === "cash" ? (result?.matches || []).filter(row => row.fno && (!superOnly || row.zone === "Super Bullish")).length : 0;
+  const signalTest = SIGNAL_FILTERS.find(item => item.value === signalFilter)!.test;
+  const fnoCount = segment === "cash" ? (result?.matches || []).filter(row => row.fno && (!superOnly || row.zone === "Super Bullish")).length
+    : isAlpha ? (result?.matches || []).filter(row => row.fno && signalTest(row.signal)).length : 0;
 
   const download = () => {
-    const blob = new Blob([matchesCsv(rows, result?.rsPeriod || 123)], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob([isAlpha ? alphaCsv(rows) : matchesCsv(rows, result?.rsPeriod || 123)], { type: "text/csv;charset=utf-8" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = `scanner_${segment}_${result?.session || "latest"}.csv`;
@@ -222,7 +270,7 @@ export function ScannerPage() {
               <button key={name} type="button" role="tab" aria-selected={selected} className="sc-tab" onClick={() => choose(name)}>
                 <span className="sc-tab-label">{SEGMENT_INFO[name].tab}</span>
                 {summary?.running ? <Spinner /> : summary?.matches != null ? <span className="sc-tab-count">{summary.matches}</span> : null}
-                <small>{summary?.running ? "Scanning…" : summary?.scannedAt ? `Scanned ${formatTime(summary.scannedAt)}` : name === "cash" ? "All NSE stocks" : "Stocks with futures"}</small>
+                <small>{summary?.running ? "Scanning…" : summary?.scannedAt ? `Scanned ${formatTime(summary.scannedAt)}` : name === "cash" ? "All NSE stocks" : name === "alpha" ? "ALPHA green buy / sell" : "Stocks with futures"}</small>
               </button>
             );
           })}
@@ -234,13 +282,22 @@ export function ScannerPage() {
               <IconSearch size={15} />
               <input className="input" type="search" placeholder="Search stock or symbol" aria-label="Search scan results" value={query} onChange={event => setQuery(event.target.value)} />
             </div>
-            {segment === "cash" && result ? (
+            {isAlpha && result ? (
+              <div className="segmented" role="group" aria-label="Signal">
+                {SIGNAL_FILTERS.map(item => (
+                  <button key={item.value} type="button" aria-pressed={signalFilter === item.value} onClick={() => setSignalFilter(item.value)}>
+                    {item.label} ({signalCount(item.value)})
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {segment !== "fno" && result ? (
               <label className="sc-filter" title="Show only stocks that also trade in F&O">
                 <input type="checkbox" checked={fnoOnly} onChange={event => setFnoOnly(event.target.checked)} />
                 F&amp;O only ({fnoCount})
               </label>
             ) : null}
-            {result ? (
+            {result && !isAlpha ? (
               <label className="sc-filter" title="Show only Super Bullish stocks: above EMA 50 with RS-21, RS-51 and RS-123 all positive">
                 <input type="checkbox" checked={superOnly} onChange={event => toggleSuper(event.target.checked)} />
                 <span className="sc-zone super">Super Bullish</span> ({superCount})
@@ -248,7 +305,7 @@ export function ScannerPage() {
             ) : null}
             {result ? (
               <span className="sc-meta">
-                {fnoOnly || superOnly || query ? <><strong>{rows.length}</strong> shown · </> : null}
+                {fnoOnly || (superOnly && !isAlpha) || query || isAlpha ? <><strong>{rows.length}</strong> shown · </> : null}
                 <strong>{result.matches.length}</strong> of {indianInteger(result.universe)} stocks
                 {" "}· <span title={result.scannedAt ? `Scanned ${formatTime(result.scannedAt)}` : undefined}>session {formatSession(result.session)}</span>
               </span>
@@ -331,6 +388,41 @@ export function ScannerPage() {
               <tbody>
                 {rows.length ? rows.map((row, index) => {
                   const fno = hasFno(row, segment);
+                  const symbolCell = (
+                    <td>
+                      <span className="sc-symbol-cell">
+                        {fno
+                          ? <button type="button" className="sc-symbol" onClick={() => openChain(row)} title={`Open the ${row.symbol} option chain`}>{row.symbol}</button>
+                          : <a className="sc-symbol" href={tradingViewUrl(row.symbol)} target="_blank" rel="noopener noreferrer" title={`Open ${row.symbol} on TradingView`}>{row.symbol}</a>}
+                        {segment !== "fno" && fno ? <span className="sc-fno" title="Also trades in F&O: click the symbol for its option chain">F&amp;O</span> : null}
+                        {row.held_by_bot ? <span className="sc-fno" title="Held by the ALPHA green paper bot">Bot</span> : null}
+                        <a className="sc-chart" href={tradingViewUrl(row.symbol)} target="_blank" rel="noopener noreferrer"
+                          title={`Open ${row.symbol} on TradingView (your layout)`} aria-label={`Open ${row.symbol} chart on TradingView`}>
+                          <IconCandles size={15} />
+                        </a>
+                      </span>
+                    </td>
+                  );
+                  if (isAlpha) {
+                    const badge = row.signal ? SIGNAL_BADGE[row.signal] : null;
+                    return (
+                      <tr key={row.symbol}>
+                        <td className="numeric muted sc-rank">{index + 1}</td>
+                        <td className="sc-name">{row.name || row.symbol}</td>
+                        {symbolCell}
+                        <td>{badge ? <span className={badge.className}>{badge.label}</span> : "—"}</td>
+                        <td className="numeric">{marketNumber(row.close)}</td>
+                        <td className={`numeric ${tone(row.change_pct)}`}>{signedPercent(row.change_pct)}</td>
+                        <td title={row.entry != null ? `Bought at ${marketNumber(row.entry)}` : undefined}>{row.signal === "BUY" ? "Today" : dayShort(row.since)}</td>
+                        <td className={`numeric ${row.signal === "BUY" ? "muted" : tone(row.trade_pct)}`}>{row.signal === "BUY" ? "—" : signedPercent(row.trade_pct)}</td>
+                        <td className="numeric" title="Sell on a close below this level">
+                          {row.exit_level != null ? <>{marketNumber(row.exit_level)} <small className={(row.exit_gap_pct ?? 0) < 3 ? "negative" : "muted"}>{signedPercent(row.exit_gap_pct, 1)}</small></> : "—"}
+                        </td>
+                        <td className="numeric">{row.rsi == null ? "—" : row.rsi.toFixed(1)}</td>
+                        <td className={`numeric ${tone(row.rs65)}`}>{row.rs65 == null ? "—" : signedPercent(row.rs65)}</td>
+                      </tr>
+                    );
+                  }
                   return (
                     <tr key={row.symbol}>
                       <td className="numeric muted sc-rank">{index + 1}</td>
@@ -359,7 +451,9 @@ export function ScannerPage() {
                   );
                 }) : (
                   <tr><td colSpan={headers.length + 1} className="muted" style={{ textAlign: "center", padding: 28 }}>
-                    {result.matches.length ? "No stock matches your search or filter." : `No ${info.universe.replace(/s$/, "")} passed every condition in this session.`}
+                    {isAlpha && result.matches.length
+                      ? signalFilter === "today" ? "No ALPHA green buy or sell today. Switch to Holding to see the stocks the strategy is in." : "No stock matches your search or filter."
+                      : result.matches.length ? "No stock matches your search or filter." : `No ${info.universe.replace(/s$/, "")} passed every condition in this session.`}
                   </td></tr>
                 )}
               </tbody>
@@ -369,17 +463,18 @@ export function ScannerPage() {
 
         {result?.conditions?.length ? (
           <details className="sc-conditions">
-            <summary>Scan conditions ({result.conditions.length}) · {segment === "cash" ? "every NSE stock and ETF" : "futures stocks only"} · zones</summary>
+            <summary>{isAlpha ? `ALPHA green rules · ${indianInteger(result.checked)} of ${indianInteger(result.universe)} stocks checked`
+              : <>Scan conditions ({result.conditions.length}) · {segment === "cash" ? "every NSE stock and ETF" : "futures stocks only"} · zones</>}</summary>
             <ol>{result.conditions.map(condition => <li key={condition}>{condition}</li>)}</ol>
-            {result.checked != null ? (
+            {isAlpha ? null : result.checked != null ? (
               <p className="sc-note">
                 {indianInteger(result.universe)} stocks checked on today's price first; {indianInteger(result.checked)} were up on the day and closed in the upper part of their range, and only those needed their daily history.
               </p>
             ) : null}
-            <ul className="sc-zone-help">{ZONE_HELP.split("\n").map(line => {
+            {isAlpha ? null : <ul className="sc-zone-help">{ZONE_HELP.split("\n").map(line => {
               const [name, rule] = line.split(": ");
               return <li key={name}><ZoneBadge zone={name as Zone} /> {rule}</li>;
-            })}</ul>
+            })}</ul>}
           </details>
         ) : null}
       </section>

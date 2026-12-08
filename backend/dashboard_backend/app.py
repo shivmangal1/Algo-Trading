@@ -3343,7 +3343,7 @@ def position_analyzer():
 # ------------------------------------------------------------------ scanner (indicator/fno_screener.py)
 # Two segments with the same conditions: "fno" (stocks with futures) and "cash" (every NSE stock).
 
-SCANNER_SEGMENTS = ("fno", "cash")
+SCANNER_SEGMENTS = ("fno", "cash", "alpha")   # alpha: the ALPHA green strategy (strategies/alpha/scanner.py)
 SCANNER_RESULT_PATHS = {segment: ROOT_DIR / "cache" / f"{segment}_scanner.json" for segment in SCANNER_SEGMENTS}
 SCANNER_LOCK = threading.Lock()
 SCANNER_STATE: dict[str, dict[str, Any]] = {
@@ -3379,7 +3379,12 @@ def _scanner_worker(api_key: str, access_token: str, segment: str = "fno") -> No
     try:
         kite = KiteConnect(api_key=api_key)
         kite.set_access_token(access_token)
-        outcome = run_scan(kite, progress=progress, should_stop=should_stop, segment=segment)
+        if segment == "alpha":
+            from strategies.alpha.scanner import run_alpha_scan
+
+            outcome = run_alpha_scan(kite, progress=progress, should_stop=should_stop)
+        else:
+            outcome = run_scan(kite, progress=progress, should_stop=should_stop, segment=segment)
         outcome["matches"] = [{key: value for key, value in item.items() if key != "failed"} for item in outcome["matches"]]
         outcome.pop("failures", None)
         outcome["scannedAt"] = datetime.now().isoformat(timespec="seconds")
@@ -3542,7 +3547,7 @@ def paper_bot_record(bot: str):
 @app.post("/api/scanner/run")
 @login_required
 def scanner_run():
-    """Start a scan of every F&O (or NSE cash) stock on daily candles; minutes, because of Zerodha rate limits."""
+    """Start a scan on daily candles: every F&O stock, every NSE cash stock, or the ALPHA green strategy's signals."""
     payload = request.get_json(silent=True) or {}
     segment = _scanner_segment(payload.get("segment"))
     if segment is None:
@@ -3556,7 +3561,7 @@ def scanner_run():
     with SCANNER_LOCK:
         busy = next((name for name, state in SCANNER_STATE.items() if state["running"]), None)
         if busy:  # both scans share Zerodha's historical-data rate limit: one at a time
-            label = "F&O" if busy == "fno" else "cash"
+            label = {"fno": "F&O", "cash": "cash", "alpha": "Alpha"}[busy]
             return jsonify({"error": f"The {label} scan is still running. Wait for it to finish or stop it."}), 409
         SCANNER_STATE[segment].update(running=True, stopping=False, done=0, total=0, phase="prices", error=None,
                                       startedAt=datetime.now().isoformat(timespec="seconds"))
