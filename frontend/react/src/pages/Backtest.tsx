@@ -7,6 +7,7 @@ import { marketNumber, money, pnlTone, signedMoney } from "../lib/format";
 import { TIMEFRAMES, buildBacktestPayload, initialBacktestForm, timeframeOptionLabel, type BacktestForm } from "../lib/strategy";
 import type { BacktestResult, BacktestTrade, Scope } from "../lib/types";
 import { useStore } from "../state/store";
+import { EquityLab } from "./EquityLab";
 
 const dateText = (value: string) => {
   const date = new Date(value);
@@ -183,20 +184,38 @@ export function BacktestPage() {
     } finally { setRunning(false); }
   };
 
+  const tabs = (
+    <Segmented<Scope> label="Backtest trading segment" value={form.scope} onChange={setScope}
+      options={[{ value: "FNO", label: "F&O" }, { value: "EQUITY", label: "Equity · strategy lab" }]} />
+  );
+
+  if (!isFno) {
+    return (
+      <>
+        <div className="page-head">
+          <div>
+            <p className="eyebrow">Historical simulation</p>
+            <h1>Equity strategy lab</h1>
+            <p>Build a strategy from ALPHA, EMAs, RSI, relative strength and more, then test it on one stock or a whole list.</p>
+          </div>
+          <div>{tabs}</div>
+        </div>
+        <EquityLab />
+      </>
+    );
+  }
+
   return (
     <>
       <div className="page-head">
         <div>
           <p className="eyebrow">Historical simulation</p>
-          <h1>Backtest {isFno ? "F&O" : "Equity"} EMA strategy</h1>
+          <h1>Backtest F&amp;O EMA strategy</h1>
           <p>Replay the EMA crossover rules over past candles before risking capital.</p>
         </div>
       </div>
       <form className="card" onSubmit={submit} aria-label="Backtest settings">
-        <div className="card-head">
-          <Segmented<Scope> label="Backtest trading segment" value={form.scope} onChange={setScope}
-            options={[{ value: "FNO", label: "F&O" }, { value: "EQUITY", label: "Equity" }]} />
-        </div>
+        <div className="card-head">{tabs}</div>
         <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div className="grid three">
             {isFno ? (

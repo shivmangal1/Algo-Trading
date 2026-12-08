@@ -10,9 +10,46 @@ and the **50-day EMA** to time exits and re-entries.
 | `results/summary.md` | **All stocks tested so far in one table**, with the current position in each |
 | `results/<STOCK>.md` | One report per stock: status, every version's results, every trade, every EMA50 crossover |
 | `data/` | Cached daily prices (Yahoo Finance; not in git; re-downloaded automatically) |
+| `entry_study.py` | Compares buy conditions on the NIFTY 50 stocks → `results/entry_study_nifty50.md` |
+| `paper_bot.py` | **The "ALPHA green" paper-trading bot** (virtual money, live Zerodha prices, no real orders) |
+| `lab.py` | **Strategy lab** behind the dashboard's Backtest → Equity tab: any mix of entry conditions (ALPHA, EMAs, RSI, ADX, RS, 52-week high, volume) and exits, on one stock or a list |
+| `portfolio_backtest.py` | The bot's exact rules on every F&O stock, ₹10 lakh / 10 slots → `results/portfolio_fno.md` |
 
 The ALPHA indicator itself is `backend/indicator/alpha.py`, a port of the TradingView Pine Script that
 gives the same table and colours.
+
+---
+
+## Official strategy: "ALPHA green" (chosen 8 Dec 2026)
+
+The rule set below in sections 1–3 was the starting point. After the NIFTY 50 entry study
+(`results/entry_study_nifty50.md`) the official rules are:
+
+| | Rule |
+|---|---|
+| **BUY** (every entry, re-entries too) | Every ALPHA box green except **RS 123 and VWAP** (EMA200 too while a new listing has none) **and RSI > 60**, close above EMA50 |
+| **SELL** | A daily close **more than 1% below EMA50** |
+| Code | `backtest.buy_signal()` / `backtest.exit_signal()`; version `green` in every stock report |
+
+**Paper bot** (`paper_bot.py`): equity only. The stocks it checks are the latest **Cash scanner** result of the
+dashboard (`cache/cash_scanner.json`, run from the Scanner page; the bot warns when it is over 5 days old),
+plus the stocks it holds. ₹10 lakh in 10 slots of ₹1 lakh. Every trading
+day at 3:20 pm it uses the 3:20 price as the close: sells first, then fills free slots with the qualifying
+stocks with the highest RS 65. Delivery charges included. Files in `paper_trading/alpha_green/`; shown on
+the dashboard's Paper bots page.
+
+    python backend/strategies/alpha/paper_bot.py --scan     # what it would do now (changes nothing)
+    python backend/strategies/alpha/paper_bot.py --report   # the paper account
+    python backend/strategies/alpha/paper_bot.py            # run today's session (scheduled 9:00 weekdays)
+
+Yahoo publishes candles late (sometimes a day or more), so the bot saves each session's candle from Zerodha
+quotes (`candles.csv`) and fills the days Yahoo lacks.
+
+**Portfolio backtest, Jan 2022 – Dec 2026** (`results/portfolio_fno.md`): +149.5% (₹14.95 lakh) after charges
+vs NIFTY +45.8%; max drawdown −24.5%; 242 trades, 40% winners, profit factor 2.29. The last 1 year
+made only +12.6%. Today's F&O list is used, so stocks that left F&O are missing (flatters the result).
+The bot's real list (the Cash scanner) changes every day and has no history, so it cannot be backtested
+fairly: backtesting today's scanner stocks would only test stocks already known to be strong.
 
 ---
 

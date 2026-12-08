@@ -2801,6 +2801,34 @@ def _execution_environment(broker: str) -> dict[str, str]:
     }
 
 
+@app.get("/api/equity-lab/universes")
+@login_required
+def equity_lab_universes():
+    """Ready-made stock lists for the strategy lab: the latest Cash scanner result and NIFTY 50."""
+    from strategies.alpha.entry_study import UNIVERSE as NIFTY50
+
+    scan = _scanner_saved_result("cash") or {}
+    matches = scan.get("matches") or []
+    return jsonify({
+        "scanner": {"symbols": [m["symbol"] for m in matches if m.get("symbol")],
+                    "superBullish": [m["symbol"] for m in matches if m.get("symbol") and m.get("zone") == "Super Bullish"],
+                    "session": scan.get("session") or str(scan.get("scannedAt") or "")[:10]},
+        "nifty50": NIFTY50,
+    })
+
+
+@app.post("/api/equity-lab")
+@login_required
+def equity_lab():
+    """Backtest any mix of entry conditions and exits on NSE daily candles (strategies/alpha/lab.py)."""
+    from strategies.alpha.lab import run_lab
+
+    try:
+        return jsonify(run_lab(request.get_json(silent=True) or {}))
+    except (TypeError, ValueError) as exc:
+        return jsonify({"error": str(exc) or "Invalid lab settings"}), 400
+
+
 @app.post("/api/backtest")
 @login_required
 def backtest_strategy():
@@ -3406,9 +3434,11 @@ def scanner_stop():
 PAPER_BOT_DIRS = {
     "trishul": Path(PROJECT_ROOT) / "paper_trading" / "trishul_nifty",
     "future-rollover": Path(PROJECT_ROOT) / "paper_trading" / "future_rollover",
+    "alpha-green": Path(PROJECT_ROOT) / "paper_trading" / "alpha_green",
 }
 # Windows Task Scheduler entries that start each bot at 9:00 on weekdays.
-PAPER_BOT_TASKS = {"trishul": "Trishul Paper Bot", "future-rollover": "Future Rollover Paper Bot"}
+PAPER_BOT_TASKS = {"trishul": "Trishul Paper Bot", "future-rollover": "Future Rollover Paper Bot",
+                   "alpha-green": "ALPHA Green Paper Bot"}
 _PAPER_BOT_SCHEDULE_CACHE: dict[str, tuple[float, dict]] = {}
 
 
@@ -3474,6 +3504,7 @@ def paper_bot_files(bot: str):
         "daily": read_csv("daily.csv"),
         "trades": read_csv("trades.csv")[-300:],
         "log": log_lines,
+        "signals": read_json("signals.json"),
         "schedule": _paper_bot_schedule(bot),
     })
 
@@ -3489,6 +3520,11 @@ PAPER_BOT_RECORDS = {
         capital=1500000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "future_rollover" / "sl35_tgt45",
         periods_file="weekly.csv", period_pnl="week_pnl", period_name="week",
         paper_dir=PAPER_BOT_DIRS["future-rollover"],
+    ),
+    "alpha-green": RecordSource(
+        capital=1000000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "alpha_green" / "fno_10slots",
+        periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["alpha-green"],
     ),
 }
 

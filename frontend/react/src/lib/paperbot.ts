@@ -1,9 +1,12 @@
 // Paper-trading bots: data shapes and plain-language helpers for the Paper bots page.
 import { marketSession } from "./format";
 
-export type BotId = "trishul" | "future-rollover";
+export type BotId = "trishul" | "future-rollover" | "alpha-green";
 
-export interface Leg { role: string; symbol: string; kind: string; strike: number | null; expiry: string; side: number; qty: number; entry: number; opened: string; last: number }
+export interface Leg {
+  role: string; symbol: string; kind: string; strike: number | null; expiry: string; side: number; qty: number; entry: number; opened: string; last: number;
+  ema50?: number; exit_level?: number; entry_note?: string;    // equity positions (ALPHA green)
+}
 export interface Cycle { cycle_id: string; start: string; expiry: string; direction: string; spot: number; ema: number; future_entry: number; sold_premium: number; stop: number; stop_hit: string; notes: string[] }
 export interface Week {
   key: string; start: string; sell_expiry: string; buy_expiry: string; sold_ce: number; sold_pe: number; bought_ce: number; bought_pe: number;
@@ -13,11 +16,18 @@ export interface Pair { near_symbol: string; near_expiry: string; far_symbol: st
 export interface BotState {
   capital: number; realized: number; costs: number; legs: Leg[]; started: string; saved_at?: string;
   cycle?: Cycle | null; week?: Week | null; pair?: Pair | null; last_roll_month?: string | null;
+  cash?: number; invested?: number; slots?: number; slot_size?: number; last_decision?: string;
 }
-export interface Live { time: string; spot: number; unrealized: number; equity: number; near_future?: number; far_future?: number }
+export interface Live { time: string; spot: number; unrealized: number; equity: number; near_future?: number; far_future?: number; cash?: number; positions?: number }
 export interface Schedule { supported: boolean; enabled: boolean; status?: string; next_run?: string; last_run?: string; last_result?: string }
 export type Row = Record<string, string>;
-export interface BotData { state: BotState | null; live: Live | null; daily: Row[]; trades: Row[]; log: string[]; schedule?: Schedule }
+/** ALPHA green's last 3:20 pm decision. */
+export interface Signals {
+  date: string; time: string; checked: number; sold: string[]; bought: string[];
+  waiting: { symbol: string; rs65: number; rsi: number; close: number }[];
+  near: { symbol: string; red: string[]; rsi: number; rs65: number }[];
+}
+export interface BotData { state: BotState | null; live: Live | null; daily: Row[]; trades: Row[]; log: string[]; schedule?: Schedule; signals?: Signals | null }
 
 export const LOT_SIZE = 65;
 
@@ -30,12 +40,14 @@ export interface BotProfile {
   builtFor: { title: string; points: string[] };
   struggles: { title: string; points: string[] };
   risks: string[];
+  market: string;                     // what it trades, for "virtual money on live … prices"
+  backtestNote: string;               // where the pre-paper numbers come from
 }
 
 export const BOTS: Record<BotId, BotProfile> = {
   trishul: {
     name: "Trishul (NIFTY)", short: "Trishul", style: "Monthly swing · trend following", capital: 300000, folder: "trishul_nifty",
-    mark: "T", instruments: ["NIFTY"], direction: "Directional", kind: "Futures + option selling", cadence: "Monthly, on the 15th",
+    mark: "T", instruments: ["NIFTY"], market: "NIFTY", backtestNote: "a backtest on end-of-day option prices with estimated charges and slippage", direction: "Directional", kind: "Futures + option selling", cadence: "Monthly, on the 15th",
     summary: "Rides NIFTY's monthly trend with a future, a sold at-the-money option and cheap hedges.",
     description: "Once a month it reads NIFTY against its daily 50 EMA and takes a side: long above, short below. The future carries the trend, the sold option collects time decay, and two cheap options cap the tail. If the trend fails, one stop-loss turns the position into a hedged short straddle until the next rollover.",
     builtFor: { title: "Months that keep one direction", points: ["NIFTY stays on one side of its 50 EMA for the month", "Moves are steady rather than sudden", "Volatility stays calm after entry"] },
@@ -56,7 +68,7 @@ export const BOTS: Record<BotId, BotProfile> = {
   },
   "future-rollover": {
     name: "Future Rollover (NIFTY)", short: "Future Rollover", style: "Weekly income · monthly futures calendar", capital: 1500000, folder: "future_rollover",
-    mark: "FR", instruments: ["NIFTY"], direction: "Neutral", kind: "Option selling + futures calendar", cadence: "Weekly, every Monday",
+    mark: "FR", instruments: ["NIFTY"], market: "NIFTY", backtestNote: "a backtest on end-of-day option prices with estimated charges and slippage", direction: "Neutral", kind: "Option selling + futures calendar", cadence: "Weekly, every Monday",
     summary: "Sells next week's NIFTY options for decay and earns the shrinking gap between two futures.",
     description: "Every Monday it sells 4 lots of next week's call and put and buys 1 lot of the week after as a hedge. Half of each sold side exits at a 35% stop-loss or a 45% target. Underneath, a long near-month and short next-month future earn the premium gap as it narrows into expiry.",
     builtFor: { title: "Quiet, range-bound weeks", points: ["NIFTY stays inside a range through the week", "Volatility is steady or falling", "The next-month futures premium shrinks into expiry"] },
@@ -72,6 +84,28 @@ export const BOTS: Record<BotId, BotProfile> = {
       "On each sold side, 2 of the 4 lots are bought back if the option rises 35% (stop-loss) or falls 45% (target), once a week.",
       "The other 2 sold lots, the bought options and the futures have no stop-loss.",
       "Last week's options are closed every Monday and the new week is opened.",
+    ],
+  },
+  "alpha-green": {
+    name: "ALPHA green (Equity)", short: "ALPHA green", style: "Daily swing · trend following", capital: 1000000, folder: "alpha_green",
+    mark: "α", instruments: ["Cash scanner stocks"], market: "stock", direction: "Directional", kind: "Equity delivery, long only", cadence: "Daily at 3:20 pm",
+    backtestNote: "a backtest of the same rules on daily closing prices of today's F&O stocks (the Cash scanner list changes daily, so it cannot be backtested fairly; stocks that left F&O are missing, which flatters it), with delivery charges",
+    summary: "Buys stocks from the Cash scanner when every ALPHA box turns green with RSI above 60, and sells on a close 1% below the 50 EMA.",
+    description: "Every trading day at 3:20 pm it checks the stocks in the latest Cash scanner result on daily candles. It buys when the ALPHA indicator is green (RS 123 and VWAP ignored) and RSI is above 60, up to 10 stocks of ₹1 lakh each, strongest RS 65 first. It holds until the stock closes more than 1% below its 50 EMA, and buys again only when the same rule is met again.",
+    builtFor: { title: "Stocks in strong, lasting trends", points: ["Leaders that keep beating NIFTY for months", "Pullbacks that hold above the 50 EMA", "Broad bull markets with many green stocks"] },
+    struggles: { title: "Choppy, sideways stocks", points: ["Prices that keep crossing the 50 EMA", "Sharp gap-downs on news", "Bear markets: most slots sit in cash, others stop out"] },
+    risks: [
+      "Most trades lose small: in the backtest only about 4 in 10 trades made money; the winners pay for the rest.",
+      "A gap-down can open far below the exit level; there is no intraday stop-loss.",
+      "When many stocks fall together, several slots exit at once.",
+    ],
+    steps: [
+      "Stocks checked: the latest Cash scanner result (run it from the Scanner page), plus the stocks already held.",
+      "Every trading day at 3:20 pm it reads each stock's daily ALPHA indicator, using the 3:20 price as today's close.",
+      "SELL: a stock it holds that closes more than 1% below its 50 EMA.",
+      "BUY: every ALPHA box green (RS 123 and VWAP ignored), RSI above 60, price above the 50 EMA. The same rule for re-entries.",
+      "₹10 lakh in 10 slots of ₹1 lakh. With more buys than free slots, the strongest RS 65 (against NIFTY) goes first.",
+      "Delivery trades held for days to months; no intraday stop-loss.",
     ],
   },
 };
@@ -195,6 +229,9 @@ export function botStatus(data: BotData, now = new Date()): Status {
 
 export interface TradeEvent { key: string; at: Date | null; title: string; tone: "good" | "bad" | "warn" | "accent" | "idle"; rows: Row[]; pnl: number }
 
+/** A row of the ALPHA green ledger: a stock bought or sold (no option "role"). */
+export const isStockRow = (row: Row) => !row.role && (row.action === "BUY" || row.action === "SELL");
+
 /** Group the ledger into events (orders placed in the same minute), newest first, with a plain title. */
 export function tradeEvents(trades: Row[]): TradeEvent[] {
   const groups: Row[][] = [];
@@ -215,7 +252,13 @@ export function tradeEvents(trades: Row[]): TradeEvent[] {
     else if (has(/^WEEKLY_ROLL$/)) { title = "Weekly roll: last week's options closed, new week opened"; tone = "accent"; }
     else if (has(/^MONTHLY_ROLL$/)) { title = "Futures rolled to the next month"; tone = "accent"; }
     else if (has(/^HEDGE40_|^STRADDLE_/)) { title = "Stop follow-up: straddle sold with 40% hedges"; tone = "warn"; }
-    const pnl = rows.reduce((sum, row) => sum + Number(row.realized_pnl || 0), 0);
+    if (rows.every(isStockRow)) {          // ALPHA green: stock delivery orders at the 3:20 decision
+      const sold = rows.filter(row => row.action === "SELL").map(row => row.symbol);
+      const bought = rows.filter(row => row.action === "BUY").map(row => row.symbol);
+      title = [sold.length ? `Sold ${sold.join(", ")}` : "", bought.length ? `Bought ${bought.join(", ")}` : ""].filter(Boolean).join(" · ");
+      tone = sold.length && !bought.length ? "warn" : "accent";
+    }
+    const pnl = rows.reduce((sum, row) => sum + Number(row.realized_pnl || row.pnl || 0), 0);
     return { key: `${rows[0].time}-${index}`, at: parseIst(rows[0].time), title, tone, rows, pnl };
   }).reverse();
 }

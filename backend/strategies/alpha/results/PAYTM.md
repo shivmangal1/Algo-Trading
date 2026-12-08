@@ -1,6 +1,6 @@
 # PAYTM: ALPHA + EMA50 swing backtest
 
-Generated 08 Dec 2026 06:28 by `backtest.py`. Daily candles from Yahoo Finance (PAYTM.NS, benchmark NIFTY 50). Test period **01 Jan 2025 – 04 Dec 2026**. Fills at the close; no brokerage or taxes.
+Generated 08 Dec 2026 06:58 by `backtest.py`. Daily candles from Yahoo Finance (PAYTM.NS, benchmark NIFTY 50). Test period **01 Jan 2025 – 04 Dec 2026**. Fills at the close; no brokerage or taxes.
 
 ## Current status
 
@@ -39,6 +39,7 @@ Generated 08 Dec 2026 06:28 by `backtest.py`. Daily candles from Yahoo Finance (
 
 | Version | Trades | Winners | Total | Best | Worst | Days in market |
 |---|---|---|---|---|---|---|
+| ALPHA green (official): buy on ALPHA green + RSI > 60 every time, exit 1% below EMA50 | 6 | 2 | **+32.8%** | +34.3% | -9.4% | 272 of 477 |
 | Your system: ALPHA entry, exit below EMA50, re-enter 1 close above | 21 | 6 | **+39.4%** | +43.7% | -7.2% | 309 of 477 |
 | B: re-enter only when ALPHA is green again | 10 | 2 | **+15.7%** | +42.6% | -9.4% | 235 of 477 |
 | C: your 8-condition checklist for entry and re-entry | 6 | 2 | **+6.0%** | +16.6% | -10.0% | 185 of 477 |
@@ -99,6 +100,19 @@ Generated 08 Dec 2026 06:28 by `backtest.py`. Daily candles from Yahoo Finance (
 | 26 Oct 2026 | 1,654.70 | MACD Hist, RSI (14) > 50, ADX: DI+ > DI-, RS 21, EMA9, EMA21 | 12 Nov 2026 at 1,925.00 | 13 Nov 2026 at 1,939.90 | 1,960.00 (+18.5%, 13 Nov 2026) | -4.4% |
 | 29 Oct 2026 | 1,686.50 | MACD Hist, ADX: DI+ > DI- | 12 Nov 2026 at 1,925.00 | 13 Nov 2026 at 1,939.90 | 1,960.00 (+16.2%, 13 Nov 2026) | -3.6% |
 | 02 Nov 2026 | 1,650.00 | MACD Hist, RSI (14) > 50, ADX: DI+ > DI-, RS 21, EMA9, EMA21, VWAP | 12 Nov 2026 at 1,925.00 | 13 Nov 2026 at 1,939.90 | 1,960.00 (+18.8%, 13 Nov 2026) | -1.3% |
+
+<details><summary>Trades: ALPHA green (official): buy on ALPHA green + RSI > 60 every time, exit 1% below EMA50</summary>
+
+| # | Buy | Price | Why | Sell | Price | Return | Days |
+|---|---|---|---|---|---|---|---|
+| 1 | 21 Apr 2025 | 878.15 | ALPHA green + RSI > 60 | 26 Sep 2025 | 1,125.20 | **+28.1%** | 111 |
+| 2 | 09 Oct 2025 | 1,246.30 | ALPHA green + RSI > 60 again | 25 Nov 2025 | 1,241.40 | -0.4% | 31 |
+| 3 | 01 Dec 2025 | 1,367.80 | ALPHA green + RSI > 60 again | 12 Jan 2026 | 1,267.50 | -7.3% | 29 |
+| 4 | 07 May 2026 | 1,197.40 | ALPHA green + RSI > 60 again | 18 May 2026 | 1,105.10 | -7.7% | 7 |
+| 5 | 01 Jul 2026 | 1,203.70 | ALPHA green + RSI > 60 again | 23 Oct 2026 | 1,616.10 | **+34.3%** | 79 |
+| 6 | 12 Nov 2026 | 1,925.00 | ALPHA green + RSI > 60 again | **open** (04 Dec 2026) | 1,745.00 | -9.4% | 15 |
+
+</details>
 
 <details><summary>Trades: B: re-enter only when ALPHA is green again</summary>
 

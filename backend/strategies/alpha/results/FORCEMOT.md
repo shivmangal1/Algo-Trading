@@ -1,6 +1,6 @@
 # FORCEMOT: ALPHA + EMA50 swing backtest
 
-Generated 08 Dec 2026 06:28 by `backtest.py`. Daily candles from Yahoo Finance (FORCEMOT.NS, benchmark NIFTY 50). Test period **03 Jan 2022 – 04 Dec 2026**. Fills at the close; no brokerage or taxes.
+Generated 08 Dec 2026 06:58 by `backtest.py`. Daily candles from Yahoo Finance (FORCEMOT.NS, benchmark NIFTY 50). Test period **03 Jan 2022 – 04 Dec 2026**. Fills at the close; no brokerage or taxes.
 
 ## Current status
 
@@ -39,6 +39,7 @@ Generated 08 Dec 2026 06:28 by `backtest.py`. Daily candles from Yahoo Finance (
 
 | Version | Trades | Winners | Total | Best | Worst | Days in market |
 |---|---|---|---|---|---|---|
+| ALPHA green (official): buy on ALPHA green + RSI > 60 every time, exit 1% below EMA50 | 12 | 6 | **+867.3%** | +145.1% | -9.8% | 477 of 1175 |
 | Your system: ALPHA entry, exit below EMA50, re-enter 1 close above | 40 | 8 | **+715.0%** | +169.2% | -8.5% | 610 of 1175 |
 | B: re-enter only when ALPHA is green again | 15 | 6 | **+803.8%** | +146.4% | -9.0% | 470 of 1175 |
 | C: your 8-condition checklist for entry and re-entry | 11 | 6 | **+780.6%** | +155.7% | -13.9% | 431 of 1175 |
@@ -145,6 +146,25 @@ Generated 08 Dec 2026 06:28 by `backtest.py`. Daily candles from Yahoo Finance (
 | 10 Sep 2026 | 18,175.00 | RS 21, EMA100, EMA200 | 04 Nov 2026 at 18,148.00 | — | 19,138.00 (+5.3%, 09 Nov 2026) | -11.0% |
 | 15 Oct 2026 | 17,578.00 | EMA100, EMA200 | 04 Nov 2026 at 18,148.00 | 13 Nov 2026 at 19,600.00 | 23,360.00 (+32.9%, 03 Dec 2026) | -7.9% |
 | 02 Nov 2026 | 17,669.00 | RS 21, EMA100, EMA200 | 04 Nov 2026 at 18,148.00 | 13 Nov 2026 at 19,600.00 | 23,360.00 (+32.2%, 03 Dec 2026) | -1.6% |
+
+<details><summary>Trades: ALPHA green (official): buy on ALPHA green + RSI > 60 every time, exit 1% below EMA50</summary>
+
+| # | Buy | Price | Why | Sell | Price | Return | Days |
+|---|---|---|---|---|---|---|---|
+| 1 | 17 Aug 2022 | 1,268.65 | ALPHA green + RSI > 60 | 21 Oct 2022 | 1,243.25 | -2.0% | 45 |
+| 2 | 01 Nov 2022 | 1,371.00 | ALPHA green + RSI > 60 again | 22 Dec 2022 | 1,398.75 | +2.0% | 36 |
+| 3 | 09 Jan 2023 | 1,544.10 | ALPHA green + RSI > 60 again | 25 Jan 2023 | 1,447.40 | -6.3% | 12 |
+| 4 | 29 May 2023 | 1,432.25 | ALPHA green + RSI > 60 again | 25 Oct 2023 | 3,352.35 | **+134.1%** | 102 |
+| 5 | 14 Feb 2024 | 4,422.65 | ALPHA green + RSI > 60 again | 04 Jun 2024 | 8,132.75 | **+83.9%** | 72 |
+| 6 | 24 Jun 2024 | 9,344.50 | ALPHA green + RSI > 60 again | 05 Jul 2024 | 8,501.20 | -9.0% | 9 |
+| 7 | 02 Jan 2025 | 7,256.85 | ALPHA green + RSI > 60 again | 09 Jan 2025 | 6,544.20 | -9.8% | 5 |
+| 8 | 21 Feb 2025 | 6,948.30 | ALPHA green + RSI > 60 again | 08 Sep 2025 | 17,030.00 | **+145.1%** | 132 |
+| 9 | 04 Nov 2025 | 18,279.00 | ALPHA green + RSI > 60 again | 13 Nov 2025 | 17,102.00 | -6.4% | 6 |
+| 10 | 29 Dec 2025 | 18,951.00 | ALPHA green + RSI > 60 again | 27 Jan 2026 | 18,785.00 | -0.9% | 20 |
+| 11 | 05 Feb 2026 | 21,090.00 | ALPHA green + RSI > 60 again | 04 Mar 2026 | 21,450.00 | +1.7% | 18 |
+| 12 | 04 Nov 2026 | 18,148.00 | ALPHA green + RSI > 60 again | **open** (04 Dec 2026) | 22,945.00 | **+26.4%** | 20 |
+
+</details>
 
 <details><summary>Trades: B: re-enter only when ALPHA is green again</summary>
 

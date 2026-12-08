@@ -6,6 +6,15 @@
   "close": 1947.0,
   "buy_hold": 544.062189877605,
   "systems": {
+   "green": {
+    "trades": 4,
+    "wins": 3,
+    "total_pct": 129.92048138804373,
+    "best_pct": 87.54998667022127,
+    "worst_pct": -3.1606924789885804,
+    "days_in_market": 251,
+    "days": 394
+   },
    "system": {
     "trades": 8,
     "wins": 4,
@@ -73,6 +82,15 @@
   "close": 371.45,
   "buy_hold": 162.7874071453838,
   "systems": {
+   "green": {
+    "trades": 7,
+    "wins": 5,
+    "total_pct": 421.4843519008159,
+    "best_pct": 176.04006163328197,
+    "worst_pct": -3.163043090214568,
+    "days_in_market": 594,
+    "days": 1216
+   },
    "system": {
     "trades": 25,
     "wins": 7,
@@ -140,6 +158,15 @@
   "close": 22945.0,
   "buy_hold": 1715.7717722470618,
   "systems": {
+   "green": {
+    "trades": 12,
+    "wins": 6,
+    "total_pct": 867.3197964425766,
+    "best_pct": 145.09592979853863,
+    "worst_pct": -9.820375096352063,
+    "days_in_market": 477,
+    "days": 1175
+   },
    "system": {
     "trades": 40,
     "wins": 8,
@@ -207,6 +234,15 @@
   "close": 1438.8,
   "buy_hold": 8.494514195226778,
   "systems": {
+   "green": {
+    "trades": 12,
+    "wins": 5,
+    "total_pct": 9.401415874762042,
+    "best_pct": 32.984762473857174,
+    "worst_pct": -10.689905591866378,
+    "days_in_market": 487,
+    "days": 1216
+   },
    "system": {
     "trades": 37,
     "wins": 12,
@@ -274,6 +310,15 @@
   "close": 1663.0,
   "buy_hold": 117.47090362233554,
   "systems": {
+   "green": {
+    "trades": 15,
+    "wins": 7,
+    "total_pct": 32.33198632179182,
+    "best_pct": 16.742716742716745,
+    "worst_pct": -5.993031358885014,
+    "days_in_market": 653,
+    "days": 1216
+   },
    "system": {
     "trades": 56,
     "wins": 18,
@@ -341,6 +386,15 @@
   "close": 1745.0,
   "buy_hold": 76.69096800324017,
   "systems": {
+   "green": {
+    "trades": 6,
+    "wins": 2,
+    "total_pct": 32.847236544927185,
+    "best_pct": 34.26102849547228,
+    "worst_pct": -9.350649350649354,
+    "days_in_market": 272,
+    "days": 477
+   },
    "system": {
     "trades": 21,
     "wins": 6,
@@ -408,6 +462,15 @@
   "close": 4375.0,
   "buy_hold": 595.2721493841875,
   "systems": {
+   "green": {
+    "trades": 14,
+    "wins": 6,
+    "total_pct": 274.5755500434497,
+    "best_pct": 84.89578592882496,
+    "worst_pct": -8.513240149827862,
+    "days_in_market": 797,
+    "days": 1216
+   },
    "system": {
     "trades": 37,
     "wins": 10,

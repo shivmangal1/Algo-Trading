@@ -172,6 +172,20 @@ def above_ema50(row: Row) -> bool:
     return _gt(row["close"], row["ema50"])
 
 
+EXIT_BUFFER = 0.01                    # ALPHA green exits on a close more than 1% below EMA50
+
+
+def buy_signal(row: Row) -> bool:
+    """The "ALPHA green" strategy's BUY, for every entry and re-entry: every ALPHA box green except RS 123 and
+    VWAP (EMA200 too while a new listing has none), RSI above 60, and the close above EMA50."""
+    return not [x for x in alpha_red(row) if x != "VWAP"] and _gt(row["rsi"], 60) and above_ema50(row)
+
+
+def exit_signal(row: Row) -> bool:
+    """The "ALPHA green" strategy's SELL: a close more than 1% below EMA50."""
+    return row["ema50"] is not None and row["close"] < row["ema50"] * (1 - EXIT_BUFFER)
+
+
 def closes_above(rows: Sequence[Row], k: int, n: int) -> bool:
     """The last n closes are above EMA50 and the one before them was not: a fresh n-close cross."""
     if k - n < 0:
@@ -194,6 +208,9 @@ class System:
 
 
 SYSTEMS = (
+    System("green", "ALPHA green (official): buy on ALPHA green + RSI > 60 every time, exit 1% below EMA50",
+           lambda rows, k: buy_signal(rows[k]), lambda rows, k: buy_signal(rows[k]), exit_buffer=EXIT_BUFFER,
+           entry_label="ALPHA green + RSI > 60", reentry_label="ALPHA green + RSI > 60 again"),
     System("system", "Your system: ALPHA entry, exit below EMA50, re-enter 1 close above",
            lambda rows, k: alpha_green(rows[k]), lambda rows, k: closes_above(rows, k, 1)),
     System("B", "B: re-enter only when ALPHA is green again",
@@ -374,7 +391,7 @@ def stock_report(name: str, rows: Sequence[Row], year: int) -> tuple[str, dict[s
     out.append(f"| Buy and hold | — | — | **{hold:+.1f}%** | — | — | {len(rows) - start} of {len(rows) - start} |")
     out += ["", "## Trades: your system", "", *trade_table(rows, trades), "",
             "## EMA50 crossovers and when each signal confirmed", "", *crossovers(rows, start), ""]
-    for key in ("B", "C", "E", "F", "G"):
+    for key in ("green", "B", "C", "E", "F", "G"):
         s, t = results[key]
         out += [f"<details><summary>Trades: {s.name}</summary>", "", *trade_table(rows, t), "", "</details>", ""]
     return "\n".join(out), summary

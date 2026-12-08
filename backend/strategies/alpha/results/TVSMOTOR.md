@@ -1,6 +1,6 @@
 # TVSMOTOR: ALPHA + EMA50 swing backtest
 
-Generated 08 Dec 2026 06:28 by `backtest.py`. Daily candles from Yahoo Finance (TVSMOTOR.NS, benchmark NIFTY 50). Test period **03 Jan 2022 – 04 Dec 2026**. Fills at the close; no brokerage or taxes.
+Generated 08 Dec 2026 06:58 by `backtest.py`. Daily candles from Yahoo Finance (TVSMOTOR.NS, benchmark NIFTY 50). Test period **03 Jan 2022 – 04 Dec 2026**. Fills at the close; no brokerage or taxes.
 
 ## Current status
 
@@ -39,6 +39,7 @@ Generated 08 Dec 2026 06:28 by `backtest.py`. Daily candles from Yahoo Finance (
 
 | Version | Trades | Winners | Total | Best | Worst | Days in market |
 |---|---|---|---|---|---|---|
+| ALPHA green (official): buy on ALPHA green + RSI > 60 every time, exit 1% below EMA50 | 14 | 6 | **+274.6%** | +84.9% | -8.5% | 797 of 1216 |
 | Your system: ALPHA entry, exit below EMA50, re-enter 1 close above | 37 | 10 | **+308.5%** | +91.5% | -5.1% | 884 of 1216 |
 | B: re-enter only when ALPHA is green again | 16 | 7 | **+312.8%** | +90.5% | -5.4% | 791 of 1216 |
 | C: your 8-condition checklist for entry and re-entry | 9 | 6 | **+132.4%** | +66.5% | -6.1% | 548 of 1216 |
@@ -135,6 +136,27 @@ Generated 08 Dec 2026 06:28 by `backtest.py`. Daily candles from Yahoo Finance (
 | 30 Sep 2026 | 4,106.00 | MACD Hist, RSI (14) > 50, ADX: DI+ > DI-, EMA9, EMA21 | 28 Oct 2026 at 4,239.90 | 29 Oct 2026 at 4,280.00 | 4,636.10 (+12.9%, 11 Nov 2026) | -8.9% |
 | 16 Oct 2026 | 4,095.10 | ADX: DI+ > DI- | 28 Oct 2026 at 4,239.90 | 29 Oct 2026 at 4,280.00 | 4,636.10 (+13.2%, 11 Nov 2026) | -5.4% |
 | 27 Oct 2026 | 4,087.00 | ADX: DI+ > DI- | 28 Oct 2026 at 4,239.90 | 29 Oct 2026 at 4,280.00 | 4,636.10 (+13.4%, 11 Nov 2026) | -2.4% |
+
+<details><summary>Trades: ALPHA green (official): buy on ALPHA green + RSI > 60 every time, exit 1% below EMA50</summary>
+
+| # | Buy | Price | Why | Sell | Price | Return | Days |
+|---|---|---|---|---|---|---|---|
+| 1 | 06 Apr 2022 | 647.90 | ALPHA green + RSI > 60 | 04 May 2022 | 627.50 | -3.1% | 17 |
+| 2 | 17 May 2022 | 676.15 | ALPHA green + RSI > 60 again | 21 Nov 2022 | 1,048.45 | **+55.1%** | 128 |
+| 3 | 29 Dec 2022 | 1,101.00 | ALPHA green + RSI > 60 again | 03 Jan 2023 | 1,041.55 | -5.4% | 3 |
+| 4 | 14 Feb 2023 | 1,078.35 | ALPHA green + RSI > 60 again | 13 Mar 2023 | 1,048.70 | -2.7% | 18 |
+| 5 | 06 Apr 2023 | 1,098.70 | ALPHA green + RSI > 60 again | 18 Mar 2024 | 2,031.45 | **+84.9%** | 233 |
+| 6 | 14 May 2024 | 2,134.80 | ALPHA green + RSI > 60 again | 07 Oct 2024 | 2,637.85 | **+23.6%** | 99 |
+| 7 | 29 Jan 2025 | 2,464.75 | ALPHA green + RSI > 60 again | 14 Feb 2025 | 2,401.40 | -2.6% | 13 |
+| 8 | 02 Apr 2025 | 2,496.10 | ALPHA green + RSI > 60 again | 07 Apr 2025 | 2,368.15 | -5.1% | 3 |
+| 9 | 11 Apr 2025 | 2,513.30 | ALPHA green + RSI > 60 again | 14 Nov 2025 | 3,386.50 | **+34.7%** | 147 |
+| 10 | 01 Dec 2025 | 3,661.80 | ALPHA green + RSI > 60 again | 21 Jan 2026 | 3,602.00 | -1.6% | 36 |
+| 11 | 11 Feb 2026 | 3,865.10 | ALPHA green + RSI > 60 again | 09 Mar 2026 | 3,627.80 | -6.1% | 17 |
+| 12 | 10 Apr 2026 | 3,839.90 | ALPHA green + RSI > 60 again | 23 Apr 2026 | 3,513.00 | -8.5% | 8 |
+| 13 | 06 Jul 2026 | 3,705.00 | ALPHA green + RSI > 60 again | 15 Sep 2026 | 4,050.00 | +9.3% | 50 |
+| 14 | 28 Oct 2026 | 4,239.90 | ALPHA green + RSI > 60 again | **open** (04 Dec 2026) | 4,375.00 | +3.2% | 25 |
+
+</details>
 
 <details><summary>Trades: B: re-enter only when ALPHA is green again</summary>
 
