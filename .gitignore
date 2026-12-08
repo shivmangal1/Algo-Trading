@@ -22,6 +22,7 @@ __pycache__/
 # Downloaded market data (re-create with backend/scripts/download_*.py)
 /data/nse_fo_bhavcopy/
 /data/zerodha/
+/backend/strategies/alpha/data/
 # Paper-trading account files (virtual money)
 /paper_trading/
 *.db

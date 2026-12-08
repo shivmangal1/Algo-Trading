@@ -1,0 +1,471 @@
+{
+ "ATHERENERG": {
+  "from": 2025,
+  "first": "06 May 2025",
+  "last": "04 Dec 2026",
+  "close": 1947.0,
+  "buy_hold": 544.062189877605,
+  "systems": {
+   "system": {
+    "trades": 8,
+    "wins": 4,
+    "total_pct": 162.9424047199881,
+    "best_pct": 109.1124685591089,
+    "worst_pct": -4.222369291859696,
+    "days_in_market": 261,
+    "days": 394
+   },
+   "B": {
+    "trades": 5,
+    "wins": 3,
+    "total_pct": 159.43682703719384,
+    "best_pct": 101.02245250431778,
+    "worst_pct": -4.1669634589358235,
+    "days_in_market": 243,
+    "days": 394
+   },
+   "C": {
+    "trades": 4,
+    "wins": 3,
+    "total_pct": 224.08589761407086,
+    "best_pct": 83.53259322516367,
+    "worst_pct": -3.0873813907378644,
+    "days_in_market": 251,
+    "days": 394
+   },
+   "E": {
+    "trades": 6,
+    "wins": 3,
+    "total_pct": 152.96006633342984,
+    "best_pct": 107.25071225071225,
+    "worst_pct": -3.190848886213127,
+    "days_in_market": 254,
+    "days": 394
+   },
+   "F": {
+    "trades": 6,
+    "wins": 3,
+    "total_pct": 147.34238259994208,
+    "best_pct": 102.2278117139777,
+    "worst_pct": -5.6717405691595,
+    "days_in_market": 267,
+    "days": 394
+   },
+   "G": {
+    "trades": 5,
+    "wins": 3,
+    "total_pct": 134.26734251079355,
+    "best_pct": 100.42735042735043,
+    "worst_pct": -4.655829821392743,
+    "days_in_market": 262,
+    "days": 394
+   }
+  },
+  "holding_since": "26 Oct 2026",
+  "open_return": 23.619047619047628,
+  "ema50": 1744.410406502361,
+  "alpha_green": false
+ },
+ "ETERNAL": {
+  "from": 2022,
+  "first": "03 Jan 2022",
+  "last": "04 Dec 2026",
+  "close": 371.45,
+  "buy_hold": 162.7874071453838,
+  "systems": {
+   "system": {
+    "trades": 25,
+    "wins": 7,
+    "total_pct": 413.90255876990426,
+    "best_pct": 179.81510015408318,
+    "worst_pct": -3.9757859793009165,
+    "days_in_market": 663,
+    "days": 1216
+   },
+   "B": {
+    "trades": 7,
+    "wins": 6,
+    "total_pct": 503.56329079490496,
+    "best_pct": 179.81510015408318,
+    "worst_pct": -1.2245251179092254,
+    "days_in_market": 582,
+    "days": 1216
+   },
+   "C": {
+    "trades": 5,
+    "wins": 5,
+    "total_pct": 321.19580793814436,
+    "best_pct": 212.02749140893468,
+    "worst_pct": 0.09431420102397059,
+    "days_in_market": 476,
+    "days": 1216
+   },
+   "E": {
+    "trades": 20,
+    "wins": 6,
+    "total_pct": 377.99406526606083,
+    "best_pct": 179.81510015408318,
+    "worst_pct": -6.1224489795918435,
+    "days_in_market": 639,
+    "days": 1216
+   },
+   "F": {
+    "trades": 18,
+    "wins": 7,
+    "total_pct": 476.25963481440306,
+    "best_pct": 176.04006163328197,
+    "worst_pct": -3.9757859793009165,
+    "days_in_market": 675,
+    "days": 1216
+   },
+   "G": {
+    "trades": 15,
+    "wins": 6,
+    "total_pct": 441.7136653182709,
+    "best_pct": 176.04006163328197,
+    "worst_pct": -6.1224489795918435,
+    "days_in_market": 658,
+    "days": 1216
+   }
+  },
+  "holding_since": "26 Oct 2026",
+  "open_return": 14.099216710182748,
+  "ema50": 348.41009969048895,
+  "alpha_green": false
+ },
+ "FORCEMOT": {
+  "from": 2022,
+  "first": "03 Jan 2022",
+  "last": "04 Dec 2026",
+  "close": 22945.0,
+  "buy_hold": 1715.7717722470618,
+  "systems": {
+   "system": {
+    "trades": 40,
+    "wins": 8,
+    "total_pct": 714.980549436515,
+    "best_pct": 169.18529254710504,
+    "worst_pct": -8.545530593528117,
+    "days_in_market": 610,
+    "days": 1175
+   },
+   "B": {
+    "trades": 15,
+    "wins": 6,
+    "total_pct": 803.8204759264934,
+    "best_pct": 146.3780764531332,
+    "worst_pct": -9.024557761249941,
+    "days_in_market": 470,
+    "days": 1175
+   },
+   "C": {
+    "trades": 11,
+    "wins": 6,
+    "total_pct": 780.5559296489266,
+    "best_pct": 155.6694681930155,
+    "worst_pct": -13.94873029245397,
+    "days_in_market": 431,
+    "days": 1175
+   },
+   "E": {
+    "trades": 28,
+    "wins": 8,
+    "total_pct": 545.8882962852172,
+    "best_pct": 164.3753511893613,
+    "worst_pct": -10.890190118903787,
+    "days_in_market": 571,
+    "days": 1175
+   },
+   "F": {
+    "trades": 33,
+    "wins": 8,
+    "total_pct": 689.5677705299134,
+    "best_pct": 160.42727519906782,
+    "worst_pct": -9.820375096352063,
+    "days_in_market": 627,
+    "days": 1175
+   },
+   "G": {
+    "trades": 24,
+    "wins": 8,
+    "total_pct": 558.8610755234611,
+    "best_pct": 151.1594006368234,
+    "worst_pct": -10.890190118903787,
+    "days_in_market": 587,
+    "days": 1175
+   }
+  },
+  "holding_since": "02 Nov 2026",
+  "open_return": 29.86020714245288,
+  "ema50": 19206.64250760967,
+  "alpha_green": false
+ },
+ "HCLTECH": {
+  "from": 2022,
+  "first": "03 Jan 2022",
+  "last": "04 Dec 2026",
+  "close": 1438.8,
+  "buy_hold": 8.494514195226778,
+  "systems": {
+   "system": {
+    "trades": 37,
+    "wins": 12,
+    "total_pct": 62.63339392310048,
+    "best_pct": 28.843968176652048,
+    "worst_pct": -8.023225125362899,
+    "days_in_market": 669,
+    "days": 1216
+   },
+   "B": {
+    "trades": 16,
+    "wins": 6,
+    "total_pct": -0.84863290502325,
+    "best_pct": 24.380877742946705,
+    "worst_pct": -8.023225125362899,
+    "days_in_market": 457,
+    "days": 1216
+   },
+   "C": {
+    "trades": 11,
+    "wins": 3,
+    "total_pct": -3.4748631548177533,
+    "best_pct": 19.420617005267115,
+    "worst_pct": -8.023225125362899,
+    "days_in_market": 365,
+    "days": 1216
+   },
+   "E": {
+    "trades": 27,
+    "wins": 11,
+    "total_pct": 61.651203453235205,
+    "best_pct": 25.09655552928194,
+    "worst_pct": -8.023225125362899,
+    "days_in_market": 633,
+    "days": 1216
+   },
+   "F": {
+    "trades": 22,
+    "wins": 9,
+    "total_pct": 52.53196634444735,
+    "best_pct": 36.833552920509426,
+    "worst_pct": -10.842119866814649,
+    "days_in_market": 704,
+    "days": 1216
+   },
+   "G": {
+    "trades": 19,
+    "wins": 9,
+    "total_pct": 50.33572954164283,
+    "best_pct": 35.371046228710455,
+    "worst_pct": -12.026009582477759,
+    "days_in_market": 669,
+    "days": 1216
+   }
+  },
+  "holding_since": "20 Nov 2026",
+  "open_return": 7.021719726271924,
+  "ema50": 1364.4603291438636,
+  "alpha_green": false
+ },
+ "ICICIBANK": {
+  "from": 2022,
+  "first": "03 Jan 2022",
+  "last": "04 Dec 2026",
+  "close": 1663.0,
+  "buy_hold": 117.47090362233554,
+  "systems": {
+   "system": {
+    "trades": 56,
+    "wins": 18,
+    "total_pct": 57.2856968113282,
+    "best_pct": 19.691953361163094,
+    "worst_pct": -3.7936607704049607,
+    "days_in_market": 763,
+    "days": 1216
+   },
+   "B": {
+    "trades": 22,
+    "wins": 8,
+    "total_pct": 32.5471092493739,
+    "best_pct": 19.691953361163094,
+    "worst_pct": -3.8627860648170698,
+    "days_in_market": 555,
+    "days": 1216
+   },
+   "C": {
+    "trades": 12,
+    "wins": 5,
+    "total_pct": 5.203912951412248,
+    "best_pct": 16.775507337967845,
+    "worst_pct": -8.609191221050082,
+    "days_in_market": 349,
+    "days": 1216
+   },
+   "E": {
+    "trades": 42,
+    "wins": 11,
+    "total_pct": 31.95561028467715,
+    "best_pct": 19.04080171796707,
+    "worst_pct": -4.424423531510624,
+    "days_in_market": 708,
+    "days": 1216
+   },
+   "F": {
+    "trades": 27,
+    "wins": 10,
+    "total_pct": 79.12616869856397,
+    "best_pct": 19.691953361163094,
+    "worst_pct": -2.4961658469511927,
+    "days_in_market": 851,
+    "days": 1216
+   },
+   "G": {
+    "trades": 22,
+    "wins": 10,
+    "total_pct": 55.8316807788392,
+    "best_pct": 19.04080171796707,
+    "worst_pct": -4.407596371882095,
+    "days_in_market": 803,
+    "days": 1216
+   }
+  },
+  "holding_since": "15 Oct 2026",
+  "open_return": 19.691953361163094,
+  "ema50": 1509.648081997463,
+  "alpha_green": false
+ },
+ "PAYTM": {
+  "from": 2025,
+  "first": "01 Jan 2025",
+  "last": "04 Dec 2026",
+  "close": 1745.0,
+  "buy_hold": 76.69096800324017,
+  "systems": {
+   "system": {
+    "trades": 21,
+    "wins": 6,
+    "total_pct": 39.44451761032175,
+    "best_pct": 43.67887624466571,
+    "worst_pct": -7.208335705745029,
+    "days_in_market": 309,
+    "days": 477
+   },
+   "B": {
+    "trades": 10,
+    "wins": 2,
+    "total_pct": 15.707353693559888,
+    "best_pct": 42.62642308710618,
+    "worst_pct": -9.350649350649354,
+    "days_in_market": 235,
+    "days": 477
+   },
+   "C": {
+    "trades": 6,
+    "wins": 2,
+    "total_pct": 6.022274976217212,
+    "best_pct": 16.559682654165165,
+    "worst_pct": -10.046909634517242,
+    "days_in_market": 185,
+    "days": 477
+   },
+   "E": {
+    "trades": 17,
+    "wins": 5,
+    "total_pct": 44.48294524869545,
+    "best_pct": 42.62642308710618,
+    "worst_pct": -7.208335705745029,
+    "days_in_market": 289,
+    "days": 477
+   },
+   "F": {
+    "trades": 13,
+    "wins": 4,
+    "total_pct": 49.63928208660655,
+    "best_pct": 43.67887624466571,
+    "worst_pct": -7.708368130950404,
+    "days_in_market": 322,
+    "days": 477
+   },
+   "G": {
+    "trades": 11,
+    "wins": 5,
+    "total_pct": 56.359294482049506,
+    "best_pct": 42.62642308710618,
+    "worst_pct": -6.90758992502738,
+    "days_in_market": 308,
+    "days": 477
+   }
+  },
+  "holding_since": "02 Nov 2026",
+  "open_return": 5.757575757575761,
+  "ema50": 1727.55975405647,
+  "alpha_green": false
+ },
+ "TVSMOTOR": {
+  "from": 2022,
+  "first": "03 Jan 2022",
+  "last": "04 Dec 2026",
+  "close": 4375.0,
+  "buy_hold": 595.2721493841875,
+  "systems": {
+   "system": {
+    "trades": 37,
+    "wins": 10,
+    "total_pct": 308.47291474942756,
+    "best_pct": 91.47979985174202,
+    "worst_pct": -5.08996339466049,
+    "days_in_market": 884,
+    "days": 1216
+   },
+   "B": {
+    "trades": 16,
+    "wins": 7,
+    "total_pct": 312.84639106023633,
+    "best_pct": 90.50011523392484,
+    "worst_pct": -5.399636693914623,
+    "days_in_market": 791,
+    "days": 1216
+   },
+   "C": {
+    "trades": 9,
+    "wins": 6,
+    "total_pct": 132.4443499894115,
+    "best_pct": 66.50819870271141,
+    "worst_pct": -6.139801306721548,
+    "days_in_market": 548,
+    "days": 1216
+   },
+   "E": {
+    "trades": 29,
+    "wins": 9,
+    "total_pct": 265.2717729495063,
+    "best_pct": 91.83531377645747,
+    "worst_pct": -5.744415074872822,
+    "days_in_market": 848,
+    "days": 1216
+   },
+   "F": {
+    "trades": 26,
+    "wins": 8,
+    "total_pct": 329.32647730795884,
+    "best_pct": 88.23665678280209,
+    "worst_pct": -5.08996339466049,
+    "days_in_market": 907,
+    "days": 1216
+   },
+   "G": {
+    "trades": 22,
+    "wins": 7,
+    "total_pct": 287.9227791748199,
+    "best_pct": 88.58614927590047,
+    "worst_pct": -5.744415074872822,
+    "days_in_market": 872,
+    "days": 1216
+   }
+  },
+  "holding_since": "27 Oct 2026",
+  "open_return": 7.046733545387807,
+  "ema50": 4312.539796373812,
+  "alpha_green": false
+ }
+}
