@@ -1,9 +1,9 @@
 // Paper-trading bots: data shapes and plain-language helpers for the Paper bots page.
 import { marketSession } from "./format";
 
-export type BotId = "trishul" | "future-rollover" | "alpha-green" | "alpha-green-1m" | "nifty-intraday";
+export type BotId = "trishul" | "future-rollover" | "alpha-green" | "alpha-green-1m" | "nifty-intraday" | "blaze-butterfly" | "om";
 /** Bots started by hand: no 9:00 auto-start task. */
-export const MANUAL_BOTS: BotId[] = ["alpha-green-1m", "nifty-intraday"];
+export const MANUAL_BOTS: BotId[] = ["alpha-green-1m", "nifty-intraday", "blaze-butterfly", "om"];
 /** The ALPHA green stock bots: the official one and the 1-minute test account. */
 export const isAlphaBot = (id: BotId) => id === "alpha-green" || id === "alpha-green-1m";
 
@@ -24,6 +24,11 @@ export interface BotState {
   // NIFTY intraday option selling
   side?: "" | "BULL" | "BEAR"; stop?: number; target?: number; trades_today?: number;
   last_signal?: { time: string; close: number; signal: string; checks: Record<"BULL" | "BEAR", [string, boolean][]> };
+  // Blaze Butterfly (stop/target here are rupees of open P&L)
+  expiry?: string; shift?: number; deployed?: number; net_points?: number; trades?: number; last_entry_day?: string;
+  last_plan?: { time: string; spot: number; vix: number; ok: boolean; expiry: string; atm: number | null; shift: number | null; deployed: number | null; tried: string[]; checks: [string, boolean][] };
+  // OM (stop/target here are spread values in points; side and last_signal are shared with NIFTY intraday)
+  credit?: number; last_close_check?: string;
 }
 export interface Live { time: string; spot: number; unrealized: number; equity: number; near_future?: number; far_future?: number; cash?: number; positions?: number }
 export interface Schedule { supported: boolean; enabled: boolean; status?: string; next_run?: string; last_run?: string; last_result?: string }
@@ -156,6 +161,50 @@ export const BOTS: Record<BotId, BotProfile> = {
       "Nearest weekly expiry (the next one on expiry day); strike nearest to NIFTY.",
       "Exit on the premium: stop-loss +30 points, target −60 points (sold 190 → stop 220, target 130). Square-off at 3:15 pm.",
       "Entries 9:30 am – 2:45 pm, one position at a time, at most 3 trades a day.",
+    ],
+  },
+  "blaze-butterfly": {
+    name: "Blaze Butterfly (NIFTY puts)", short: "Blaze Butterfly", style: "Weekly · broken-wing put butterfly", capital: 1000000, folder: "blaze_butterfly",
+    mark: "BB", instruments: ["NIFTY"], market: "NIFTY", direction: "Neutral", kind: "12 put butterflies 1-2-1 (200 / 400 / 800 OTM), 8 DTE", cadence: "Weekly, Monday 3:16 pm",
+    backtestNote: "a backtest on NSE end-of-day option prices (Dec 2025 – Dec 2026, ₹10 lakh, 12 butterflies at ₹80,000 margin) with ₹40 an order, STT and 0.25 point slippage per option; exits only checked at each day's close",
+    summary: "Every Monday at 3:16 pm it opens a NIFTY put butterfly (200 / 400×2 / 800 points OTM) on the expiry 8 days out, and exits at +1% or −1% of the capital deployed.",
+    description: "At 3:16 pm on Monday it builds a broken-wing put butterfly on next week's NIFTY expiry (8 days to expiry): it buys 1 put 200 points below the at-the-money strike, sells 2 puts 400 points below and buys 1 put 800 points below. The net premium must be a credit of at most 0.6% or a debit of at most 0.7% of the deployed capital (Zerodha's margin for the 4 lots); otherwise the strikes move 100 points further away. It never adjusts: it exits at +1% (target) or −1% (stop-loss) of the deployed capital, or at 3:16 pm on the day before expiry (5 trading days).",
+    builtFor: { title: "Quiet weeks that drift slightly lower", points: ["NIFTY settles near the sold strike, 400 below", "Falling or steady volatility", "Time decay over the 5-day hold"] },
+    struggles: { title: "Sharp falls", points: ["A fall through the sold strike towards the lower wing", "Volatility spikes right after entry", "A sharp rally gives little: every put loses value"] },
+    risks: [
+      "Broken wing: below the far bought put the loss is 200 points × 65 (about ₹13,000) plus the debit. The 1% stop normally exits first, but a gap down can jump past it.",
+      "The 1% target is small next to 8 orders of charges (about ₹320) and the bid-ask spread on 4 option legs.",
+      "The slide does not say how strikes are moved when the premium is outside the limits; this bot moves all three 100 points further OTM.",
+    ],
+    steps: [
+      "Monday 3:16 pm (the slide's backtest time; its 3:30–3:35 pm is after NSE's close). A Monday holiday skips the week.",
+      "Expiry: bi-weekly, the one after the current week's (Monday → Tuesday 8 days later, 8 DTE).",
+      "ATM = strike nearest NIFTY. BUY 1 lot put ATM−200, SELL 2 lots put ATM−400, BUY 1 lot put ATM−800 (spot 23,000 → 22,800 / 22,600 ×2 / 22,200).",
+      "Net credit ≤ 0.6%, net debit ≤ 0.7% of deployed capital (Zerodha margin for the basket). Outside: strikes move 100 points further OTM (up to 400); no fit, no trade.",
+      "Exit on the open P&L: target +1%, stop-loss −1% of deployed capital. No adjustments.",
+      "Still open at 3:16 pm the day before expiry (5 trading days): closed, then the new Monday butterfly is opened.",
+    ],
+  },
+  om: {
+    name: "OM (NIFTY trend spread)", short: "OM", style: "Weekly · trend-filtered credit spread", capital: 1000000, folder: "om",
+    mark: "ॐ", instruments: ["NIFTY"], market: "NIFTY", direction: "Directional", kind: "Bull put or bear call spread, 200 wide, 8 DTE", cadence: "Weekly, Monday 3:15 pm",
+    backtestNote: "a backtest on NSE end-of-day option prices (Dec 2025 – Dec 2026, ₹10 lakh) with ₹40 an order, STT and 0.25 point slippage per option; target and stop only checked at each day's close",
+    summary: "Each Monday it follows NIFTY's daily 20 / 50 EMA trend: up → sells a put spread 1.5% below, down → sells a call spread 1.5% above. Keeps half the credit or stops at twice it.",
+    description: "At 3:15 pm on Monday it reads NIFTY against its daily 20 and 50 EMA. With NIFTY and the 20 EMA both above the 50 EMA it sells a put about 1.5% out of the money and buys one 200 points lower; with both below, the mirror call spread. The credit must be 35–80 points, and the size risks 2% of capital at the stop. It exits at 50% of the credit kept, at 2× the credit lost, when NIFTY closes the day on the wrong side of its 20 EMA, or the day before expiry.",
+    builtFor: { title: "Steady trends", points: ["NIFTY keeps moving away from the sold strike", "Pullbacks that hold the 20 EMA", "Falling volatility after entry"] },
+    struggles: { title: "Reversals and calm markets", points: ["Sharp short-covering rallies against a call spread", "Calm uptrends: put credit too small, the week is skipped", "Gap opens through the sold strike"] },
+    risks: [
+      "Backtest Dec 2025 – Dec 2026: −4.2% on ₹10 lakh, 20 trades (17 of them call spreads), 65% winners but losses about 2.5× the wins.",
+      "In calm uptrends the put credit is usually under 35 points, so most bullish weeks are skipped.",
+      "A gap through both strikes loses up to 200 points less the credit per unit (about ₹10,000 a lot).",
+    ],
+    steps: [
+      "Monday 3:15 pm: NIFTY and its daily 20 / 50 EMA, the live price as today's close. A Monday holiday skips the week.",
+      "UP: NIFTY > 50 EMA and 20 EMA > 50 EMA → SELL put ~1.5% OTM, BUY put 200 lower. DOWN: the mirror with calls. Mixed: no trade.",
+      "Expiry 8 days out (the one after the current week's). Credit 35–80 points, else no trade.",
+      "Lots so the stop-loss costs at most 2% of capital (₹10 lakh, credit 50 → 6 lots), at most 10.",
+      "Exits: spread worth 50% of the credit (target) or 2× the credit (stop-loss), checked every few seconds.",
+      "3:15 pm daily: NIFTY on the wrong side of its 20 EMA → trend exit; the day before expiry → time exit.",
     ],
   },
 };

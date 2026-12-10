@@ -2833,6 +2833,46 @@ def equity_lab():
         return jsonify({"error": str(exc) or "Invalid lab settings"}), 400
 
 
+@app.get("/api/backtest/blaze-butterfly")
+@login_required
+def blaze_butterfly_backtest_info():
+    """Dates with NSE option prices on disk and the default settings, for the Backtest page."""
+    from strategies.blaze_butterfly import backtest as bb_test
+
+    span = bb_test.data_range()
+    return jsonify({"dataStart": span[0] if span else None, "dataEnd": span[1] if span else None,
+                    "capital": 1_000_000, "margin": bb_test.MARGIN_PER_LOT, "slippage": 0.25})
+
+
+@app.post("/api/backtest/blaze-butterfly")
+@login_required
+def blaze_butterfly_backtest():
+    """Blaze Butterfly on NSE end-of-day option prices (strategies/blaze_butterfly/backtest.py), in memory."""
+    from strategies.blaze_butterfly import backtest as bb_test
+
+    payload = request.get_json(silent=True) or {}
+    try:
+        start_day = datetime.strptime(str(payload.get("startDate") or ""), "%Y-%m-%d").date()
+        end_day = datetime.strptime(str(payload.get("endDate") or ""), "%Y-%m-%d").date()
+        if start_day > end_day:
+            raise ValueError("Start date must not be after end date")
+        capital = float(payload.get("capital") or 1_000_000)
+        margin = float(payload.get("margin") or bb_test.MARGIN_PER_LOT)
+        slippage = float(payload.get("slippage") if payload.get("slippage") not in (None, "") else 0.25)
+        if margin <= 0 or capital <= 0 or not 0 <= slippage <= 20:
+            raise ValueError("Capital and margin must be above 0; slippage 0-20 points")
+        settings = bb_test.Settings(capital=capital, margin=margin, slippage=slippage, start=start_day, end=end_day)
+        bt = bb_test.simulate(settings)
+    except (TypeError, ValueError) as exc:
+        return jsonify({"error": str(exc) or "Invalid backtest settings"}), 400
+    return jsonify({
+        "summary": bb_test.summarize(bt),
+        "trades": bt.trades,
+        "weeks": bt.weeks,
+        "daily": [{"date": row["date"], "equity": row["equity"], "nifty": row["nifty"]} for row in bt.daily],
+    })
+
+
 @app.post("/api/backtest")
 @login_required
 def backtest_strategy():
@@ -3448,6 +3488,10 @@ PAPER_BOT_DIRS = {
     "alpha-green-1m": Path(PROJECT_ROOT) / "paper_trading" / "alpha_green_1m",
     # NIFTY intraday option selling on 5-minute candles (started by hand for now).
     "nifty-intraday": Path(PROJECT_ROOT) / "paper_trading" / "nifty_intraday",
+    # Blaze Butterfly: weekly NIFTY put butterfly entered on Monday at 3:20 pm (started by hand for now).
+    "blaze-butterfly": Path(PROJECT_ROOT) / "paper_trading" / "blaze_butterfly",
+    # OM: trend-filtered NIFTY weekly credit spread, Monday 3:15 pm (started by hand for now).
+    "om": Path(PROJECT_ROOT) / "paper_trading" / "om",
 }
 # Windows Task Scheduler entries that start each bot at 9:00 on weekdays.
 PAPER_BOT_TASKS = {"trishul": "Trishul Paper Bot", "future-rollover": "Future Rollover Paper Bot",
@@ -3550,6 +3594,16 @@ PAPER_BOT_RECORDS = {
         capital=200000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "nifty_intraday" / "none",
         periods_file="trades.csv", period_pnl="realized_pnl", period_name="trade",
         paper_dir=PAPER_BOT_DIRS["nifty-intraday"],
+    ),
+    "blaze-butterfly": RecordSource(        # Rs 10 lakh, 12 butterflies at Rs 80,000 margin, 0.25-point slippage
+        capital=1000000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "blaze_butterfly" / "cap1000k_m80_slip0.25",
+        periods_file="trades.csv", period_pnl="realized_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["blaze-butterfly"],
+    ),
+    "om": RecordSource(                     # Rs 10 lakh, 0.25-point slippage per option
+        capital=1000000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "om" / "cap1000k_slip0.25",
+        periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["om"],
     ),
 }
 

@@ -7,7 +7,16 @@ import { marketNumber, money, pnlTone, signedMoney } from "../lib/format";
 import { TIMEFRAMES, buildBacktestPayload, initialBacktestForm, timeframeOptionLabel, type BacktestForm } from "../lib/strategy";
 import type { BacktestResult, BacktestTrade, Scope } from "../lib/types";
 import { useStore } from "../state/store";
+import { BlazeButterflyBacktest } from "./BlazeButterflyBacktest";
 import { EquityLab } from "./EquityLab";
+
+/** F&O strategies the page can backtest. */
+type FnoStrategy = "EMA" | "BLAZE";
+const FNO_STRATEGIES: { value: FnoStrategy; label: string; title: string; text: string }[] = [
+  { value: "EMA", label: "EMA crossover", title: "Backtest F&O EMA strategy", text: "Replay the EMA crossover rules over past candles before risking capital." },
+  { value: "BLAZE", label: "Blaze Butterfly", title: "Backtest Blaze Butterfly",
+    text: "Weekly NIFTY put butterflies on real NSE option prices: choose the dates, capital, margin and slippage." },
+];
 
 const dateText = (value: string) => {
   const date = new Date(value);
@@ -156,12 +165,14 @@ export function BacktestPage() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<BacktestResult | null>(null);
+  const [strategy, setStrategy] = useState<FnoStrategy>("EMA");
   const scripts = indexScripts();
 
   // "Backtest" on a strategy card opens this page prefilled from that card's saved settings.
   useEffect(() => {
     if (!backtestPrefill) return;
     setForm(initialBacktestForm(backtestPrefill.scope, data?.strategies?.[backtestPrefill.key]?.config));
+    setStrategy("EMA");
     setResult(null);
     setError("");
     setBacktestPrefill(null);
@@ -184,10 +195,33 @@ export function BacktestPage() {
     } finally { setRunning(false); }
   };
 
-  const tabs = (
+  const segment = (
     <Segmented<Scope> label="Backtest trading segment" value={form.scope} onChange={setScope}
       options={[{ value: "FNO", label: "F&O" }, { value: "EQUITY", label: "Equity · strategy lab" }]} />
   );
+  const tabs = isFno ? (
+    <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+      {segment}
+      <Segmented<FnoStrategy> label="F&O strategy" value={strategy} onChange={value => { setStrategy(value); setError(""); setResult(null); }}
+        options={FNO_STRATEGIES.map(item => ({ value: item.value, label: item.label }))} />
+    </div>
+  ) : segment;
+  const heading = FNO_STRATEGIES.find(item => item.value === strategy)!;
+
+  if (isFno && strategy === "BLAZE") {
+    return (
+      <>
+        <div className="page-head">
+          <div>
+            <p className="eyebrow">Historical simulation</p>
+            <h1>{heading.title}</h1>
+            <p>{heading.text}</p>
+          </div>
+        </div>
+        <BlazeButterflyBacktest tabs={tabs} curve={trades => <EquityCurve trades={trades} />} />
+      </>
+    );
+  }
 
   if (!isFno) {
     return (
@@ -210,8 +244,8 @@ export function BacktestPage() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Historical simulation</p>
-          <h1>Backtest F&amp;O EMA strategy</h1>
-          <p>Replay the EMA crossover rules over past candles before risking capital.</p>
+          <h1>{heading.title}</h1>
+          <p>{heading.text}</p>
         </div>
       </div>
       <form className="card" onSubmit={submit} aria-label="Backtest settings">

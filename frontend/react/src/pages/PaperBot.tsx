@@ -61,6 +61,14 @@ function nextStep(id: BotId, data: BotData | undefined): string {
     return leg ? `Holding sold ${prettySymbol(leg.symbol)} · stop ${marketNumber(state?.stop)} · target ${marketNumber(state?.target)}`
       : `Checks every 5-minute candle 9:30 am – 2:45 pm · ${state?.trades_today || 0}/3 trades today`;
   }
+  if (id === "om") {
+    return state?.legs.length ? `Holding a ${state.side === "BULL" ? "bull put" : "bear call"} spread · target ${marketNumber(state.target)} / stop ${marketNumber(state.stop)} on its value`
+      : `Next trend check ${dayLabel(nextMonday(), true)} 3:15 pm`;
+  }
+  if (id === "blaze-butterfly") {
+    return state?.legs.length ? `Holding the ${dayLabel(parseIst(state.expiry || ""))} butterfly · exits at ±1% (${signedMoney(state.target || 0)}) or 3:16 pm the day before expiry`
+      : `Next butterfly ${dayLabel(nextMonday(), true)} 3:16 pm`;
+  }
   if (id === "alpha-green-1m") return `Checks every minute while running · ${state?.legs.length || 0}/${state?.slots || 10} stocks held`;
   if (id === "alpha-green") {
     return `Next check ${dayLabel(nextDecision(state?.last_decision), true)} 3:20 pm · ${state?.legs.length || 0}/${state?.slots || 10} stocks held`;
@@ -203,6 +211,69 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
         ) : null}
       </>
     );
+  } else if (id === "om") {
+    const legs = state?.legs || [];
+    const signal = state?.last_signal as unknown as {
+      time: string; spot: number; ema20: number; ema50: number; signal: string; ok: boolean; note: string;
+      checks: Record<"BULL" | "BEAR", [string, boolean][]>; credit_checks: [string, boolean][];
+    } | undefined;
+    if (legs.length) {
+      const sold = legs.find(leg => leg.side < 0)!, bought = legs.find(leg => leg.side > 0)!;
+      const value = sold.last - bought.last;
+      const open = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
+      headline = <>Holding a <b className={state?.side === "BULL" ? "positive" : "negative"}>{state?.side === "BULL" ? "bull put" : "bear call"}</b> spread: sold {prettySymbol(sold.symbol)}, bought {prettySymbol(bought.symbol)}. Open P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>.</>;
+      body = <>Credit {marketNumber(state?.credit)} points, now worth {marketNumber(value)}. It closes at {marketNumber(state?.target)} (target, half the credit kept) or {marketNumber(state?.stop)} (stop-loss, 2× the credit), when NIFTY closes on the wrong side of its 20 EMA, or the day before expiry.</>;
+      meter = <RangeMeter value={value} valueLabel="Spread" low={state?.target} lowLabel="Target" high={state?.stop} highLabel="Stop-loss" entry={state?.credit} minPad={8} />;
+    } else {
+      headline = <>No position. The next trend check is <b>{dayLabel(nextMonday(), true)}</b> at 3:15 pm.</>;
+      body = <>Uptrend → sell a put spread ~1.5% below NIFTY; downtrend → a call spread ~1.5% above; mixed → no trade.</>;
+    }
+    if (signal) {
+      meter = (
+        <>
+          {meter}
+          <div className="ni-checks">
+            <small className="muted">Last Monday check {timeLabel(parseIst(signal.time))} · NIFTY {marketNumber(signal.spot)} · {signal.signal || "MIXED"}{signal.note ? ` · ${signal.note}` : ""}</small>
+            <div className="ni-cols">
+              {(["BULL", "BEAR"] as const).map(name => (
+                <ul key={name}>
+                  <li><b>{name === "BULL" ? "Uptrend → put spread" : "Downtrend → call spread"}</b></li>
+                  {signal.checks[name].map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}
+                </ul>
+              ))}
+            </div>
+            {signal.credit_checks.length ? <ul>{signal.credit_checks.map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}</ul> : null}
+          </div>
+        </>
+      );
+    }
+  } else if (id === "blaze-butterfly") {
+    const legs = state?.legs || [];
+    const plan = state?.last_plan;
+    if (legs.length) {
+      const open = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
+      const net = state?.net_points || 0;
+      headline = <>Holding a put butterfly on the <b>{dayLabel(parseIst(state?.expiry || ""))}</b> expiry. Open P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>.</>;
+      body = <>Opened for a net {net >= 0 ? "credit" : "debit"} of {marketNumber(Math.abs(net))} points{state?.shift ? `, strikes moved ${state.shift} points further OTM` : ""}, deployed capital {money(state?.deployed || 0)}. It closes at {signedMoney(state?.target || 0)} (target, +1%) or {signedMoney(state?.stop || 0)} (stop-loss, −1%), or at 3:16 pm the day before expiry.</>;
+      meter = <RangeMeter value={open} valueLabel="P&L ₹" low={state?.stop} lowLabel="Stop-loss" high={state?.target} highLabel="Target" entry={0} minPad={100} />;
+    } else {
+      headline = <>No position. The next butterfly is opened on <b>{dayLabel(nextMonday(), true)}</b> at 3:16 pm.</>;
+      body = <>Buy 1 put 200 points OTM, sell 2 puts 400 OTM, buy 1 put 800 OTM, on the expiry 8 days out.</>;
+    }
+    if (plan) {
+      meter = (
+        <>
+          {meter}
+          <div className="ni-checks">
+            <small className="muted">Last Monday check {timeLabel(parseIst(plan.time))} · NIFTY {marketNumber(plan.spot)} · VIX {plan.vix.toFixed(2)} · ATM {plan.atm} · {plan.ok ? "TRADED" : "NO TRADE"}</small>
+            <ul>
+              {plan.tried.map(line => <li key={line}>{line}</li>)}
+              {plan.checks.map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}
+            </ul>
+          </div>
+        </>
+      );
+    }
   } else if (isAlphaBot(id)) {
     const legs = state?.legs || [];
     const slots = state?.slots || 10;
@@ -772,6 +843,8 @@ const SHAPES: Record<BotId, { good: number[]; bad: number[] }> = {
   "alpha-green": { good: [18, 22, 27, 25, 32, 38, 36, 44, 50, 48, 57, 63, 72], bad: [44, 50, 42, 52, 40, 49, 38, 50, 41, 47, 30, 42, 36] },
   "alpha-green-1m": { good: [18, 22, 27, 25, 32, 38, 36, 44, 50, 48, 57, 63, 72], bad: [44, 50, 42, 52, 40, 49, 38, 50, 41, 47, 30, 42, 36] },
   "nifty-intraday": { good: [30, 31, 30, 33, 38, 44, 49, 55, 60, 64, 68, 72, 75], bad: [40, 52, 44, 58, 42, 60, 38, 56, 40, 62, 36, 54, 42] },
+  "blaze-butterfly": { good: [55, 53, 54, 51, 52, 49, 50, 47, 48, 46, 47, 45, 46], bad: [50, 52, 49, 56, 62, 70, 78, 84, 88, 80, 72, 64, 22] },
+  om: { good: [22, 26, 25, 31, 34, 33, 40, 44, 43, 50, 55, 54, 62], bad: [60, 52, 45, 38, 30, 26, 34, 48, 62, 70, 58, 46, 52] },
 };
 
 function Shape({ values, tone }: { values: number[]; tone: "fit" | "misfit" }) {

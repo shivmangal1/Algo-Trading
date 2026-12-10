@@ -6,6 +6,39 @@ The frontend is a React app. Its production build is committed and served by Fla
 
 > **Live mode places real orders with real money.** Start in Paper mode, and read the strategy rules below before switching to Live.
 
+## Quick start: run the app manually
+
+For an installation that is already set up. For a first-time install, see section 3.
+
+**Windows (PowerShell)**, from the project folder:
+
+```powershell
+cd "C:\Shiv\new 2026\Algo-Trading"
+.\venv\Scripts\Activate.ps1
+python run.py
+```
+
+**Linux / WSL:**
+
+```bash
+cd ~/projects/algo-trading
+source .venv/bin/activate
+python run.py
+```
+
+Then open **http://127.0.0.1:5094/login** in your browser and sign in as `admin` with the password from `.env`. Keep the terminal open while you use the dashboard, and press **Ctrl+C** in it to stop the app.
+
+To check that it is running, open http://127.0.0.1:5094/api/health. If port 5094 is already in use, the app is probably running in another terminal already.
+
+**Optional, while changing the UI:** keep `python run.py` running, sign in at http://127.0.0.1:5094/login once, then in a second terminal:
+
+```powershell
+cd "C:\Shiv\new 2026\Algo-Trading\frontend\react"
+npm run dev
+```
+
+and open http://localhost:5173/static/app/ for a live-reloading UI. See "Changing the UI" below.
+
 ---
 
 ## 1. What the project does
