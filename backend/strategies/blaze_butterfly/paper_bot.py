@@ -225,6 +225,8 @@ class State:
 # ===================================================================== bot
 
 class ButterflyBot:
+    position_name = "butterfly"
+
     def __init__(self, kite: Kite, out_dir: Path = OUT_DIR) -> None:
         self.kite = kite
         self.out = out_dir
@@ -384,7 +386,7 @@ class ButterflyBot:
             writer.writeheader()
             writer.writerows(rows)
         self.mark_live(spot)
-        self.log(f"END OF DAY: {'butterfly open' if self.state.legs else 'flat'}, "
+        self.log(f"END OF DAY: {f'{self.position_name} open' if self.state.legs else 'flat'}, "
                  f"equity Rs {equity:,.0f} ({row['return_pct']:+.2f}%).")
 
     # -------------------------------------------------- session

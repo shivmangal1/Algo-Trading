@@ -16,6 +16,12 @@ function make(paths: React.ReactNode) {
 export const IconGrid = make(<><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>);
 export const IconCandles = make(<><path d="M7 3v4M7 15v6M17 3v6M17 17v4" /><rect x="5" y="7" width="4" height="8" rx="1" /><rect x="15" y="9" width="4" height="8" rx="1" /></>);
 export const IconBolt = make(<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />);
+export const IconHeart = make(<path d="M12 20.5 4.2 12.8a4.9 4.9 0 0 1 0-7 5 5 0 0 1 7 0l.8.8.8-.8a5 5 0 0 1 7 0 4.9 4.9 0 0 1 0 7L12 20.5Z" />);
+export const IconStar = make(<path d="m12 3 2.7 5.6 6.1.9-4.4 4.300 1 6.100L12 17l-5.400 2.900 1-6.100L3.200 9.500l6.100-.9L12 3Z" />);
+export const IconTrend = make(<path d="m3 17 6-6 4 4 8-8M15 7h6v6" />);
+export const IconTrendDown = make(<path d="m3 7 6 6 4-4 8 8M15 17h6v-6" />);
+export const IconBell = make(<><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.500 2.5 7.500h-17S6 15 6 9Z" /><path d="M10 20a2.200 2.200 0 0 0 4 0" /></>);
+export const IconEdit = make(<><path d="M4 20h4L19 9l-4-4L4 16v4Z" /><path d="m13 7 4 4" /></>);
 export const IconBook = make(<><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5Z" /><path d="M4 19a2 2 0 0 1 2-2h13M9 7h6M9 11h6" /></>);
 export const IconHistory = make(<><path d="M3 11a9 9 0 1 1 2.6 7M3 4v7h7" /><path d="M12 7v5l3 2" /></>);
 export const IconTerminal = make(<><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></>);

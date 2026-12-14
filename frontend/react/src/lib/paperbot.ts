@@ -1,9 +1,9 @@
 // Paper-trading bots: data shapes and plain-language helpers for the Paper bots page.
 import { marketSession } from "./format";
 
-export type BotId = "trishul" | "future-rollover" | "alpha-green" | "alpha-green-1m" | "nifty-intraday" | "blaze-butterfly" | "om";
+export type BotId = "trishul" | "future-rollover" | "alpha-green" | "alpha-green-1m" | "nifty-intraday" | "blaze-butterfly" | "om" | "gann-buying" | "delta-calendar";
 /** Bots started by hand: no 9:00 auto-start task. */
-export const MANUAL_BOTS: BotId[] = ["alpha-green-1m", "nifty-intraday", "blaze-butterfly", "om"];
+export const MANUAL_BOTS: BotId[] = ["alpha-green-1m", "nifty-intraday", "blaze-butterfly", "om", "gann-buying", "delta-calendar"];
 /** The ALPHA green stock bots: the official one and the 1-minute test account. */
 export const isAlphaBot = (id: BotId) => id === "alpha-green" || id === "alpha-green-1m";
 
@@ -22,11 +22,15 @@ export interface BotState {
   cycle?: Cycle | null; week?: Week | null; pair?: Pair | null; last_roll_month?: string | null;
   cash?: number; invested?: number; slots?: number; slot_size?: number; last_decision?: string;
   // NIFTY intraday option selling
-  side?: "" | "BULL" | "BEAR"; stop?: number; target?: number; trades_today?: number;
-  last_signal?: { time: string; close: number; signal: string; checks: Record<"BULL" | "BEAR", [string, boolean][]> };
+  side?: "" | "BULL" | "BEAR" | "LONG" | "SHORT"; stop?: number; target?: number; trades_today?: number;
+  last_signal?: { time: string; close: number; signal: string; checks: Record<string, [string, boolean][]>; ema50?: number | null; level?: number | null; distance?: number | null };
+  // Gann Buying: the GANN level of the open trade (its stop-loss) and NIFTY at entry
+  level?: number; entry_spot?: number;
   // Blaze Butterfly (stop/target here are rupees of open P&L)
   expiry?: string; shift?: number; deployed?: number; net_points?: number; trades?: number; last_entry_day?: string;
   last_plan?: { time: string; spot: number; vix: number; ok: boolean; expiry: string; atm: number | null; shift: number | null; deployed: number | null; tried: string[]; checks: [string, boolean][] };
+  // Delta Calendar (shares the butterfly's fields; kept = only this side's far sold option is left after a stop)
+  far_expiry?: string; entry_delta?: number; kept?: "" | "CE" | "PE";
   // OM (stop/target here are spread values in points; side and last_signal are shared with NIFTY intraday)
   credit?: number; last_close_check?: string;
 }
@@ -207,6 +211,51 @@ export const BOTS: Record<BotId, BotProfile> = {
       "3:15 pm daily: NIFTY on the wrong side of its 20 EMA → trend exit; the day before expiry → time exit.",
     ],
   },
+  "delta-calendar": {
+    name: "Delta Calendar (NIFTY)", short: "Delta Calendar", style: "Weekly · calendar picked by delta", capital: 300000, folder: "delta_calendar",
+    mark: "Δ", instruments: ["NIFTY"], market: "NIFTY", direction: "Neutral", kind: "6 options over two expiries, strikes by delta", cadence: "Any day, held to expiry",
+    backtestNote: "a backtest on NSE end-of-day option prices (Jul 2024 – Dec 2026, one lot of each leg) with ₹40 an order, STT and 0.5 point slippage per option; exits only checked at each day's close",
+    summary: "Opens your six-leg NIFTY calendar with strikes picked by delta. A stop on the bought call (200) or put (180) leaves only that side's far sold option, held to expiry.",
+    description: "It rebuilds the same position from deltas instead of fixed strikes. On next week's expiry it buys a 0.77 call and a 0.70 put and sells a 0.44 call and a 0.56 put; on the expiry after that it sells a 0.37 call and a 0.53 put. The only stops are on the two bought options: the call at 200, the put at 180. When one is hit, everything closes except the far sold option of the same side, which is held to its expiry. With no stop, all six legs are held to the near expiry and the next position is opened.",
+    builtFor: { title: "Weeks that stay near the entry level", points: ["NIFTY holds close to the sold strikes", "Falling or steady volatility", "Time decay on the four sold options"] },
+    struggles: { title: "Any strong move", points: ["A fall of 2% or more in the first days", "A fast rally past the sold calls", "A jump in volatility"] },
+    risks: [
+      "Backtest Jul 2024 – Dec 2026: −₹1,96,646 on ₹3 lakh over 67 trades, with a worst drop of ₹2,44,526. 49% of trades won; the average loss was 1.4× the average win.",
+      "The option kept after a stop is a naked short with no stop-loss. Its loss has no limit if NIFTY turns back: the worst one lost ₹44,464.",
+      "The stops sit on the bought options, but the far sold option on the other side loses at the same time. The worst trade lost ₹64,598.",
+    ],
+    steps: [
+      "Any trading day from 9:20 am, when nothing is open. Near expiry: next week's. Far expiry: the one after it.",
+      "Near expiry: BUY call 0.77 delta, SELL call 0.44, BUY put −0.70, SELL put −0.56. Far expiry: SELL call 0.37, SELL put −0.53. One lot each.",
+      "No trade if any strike is more than 0.06 away from its delta, or a bought option already costs no more than its stop.",
+      "Call stop: the bought call trades at 200 or less → close everything except the far sold call.",
+      "Put stop: the bought put trades at 180 or less → close everything except the far sold put.",
+      "The kept option has no stop-loss. It is closed at 3:16 pm on its own expiry day.",
+      "No stop hit: all six legs close at 3:16 pm on the near expiry day. After either ending, the next position opens by the same rules.",
+    ],
+  },
+  "gann-buying": {
+    name: "Gann Buying (NIFTY)", short: "Gann Buying", style: "Intraday · option buying on GANN levels", capital: 100000, folder: "gann_buying",
+    mark: "GB", instruments: ["NIFTY"], market: "NIFTY", direction: "Directional", kind: "Buys ATM call or put, 5-minute candles", cadence: "Intraday, 9:20 am – 3:15 pm",
+    backtestNote: "no option backtest: there is no intraday option price history, so only paper-trading days are shown (on NIFTY points, Dec 2025 – Dec 2026: 417 trades, 31% winners, +1,664 points)",
+    summary: "Buys the ATM call when NIFTY regains a Linear GANN level with all four ALPHA boxes green, or the ATM put when it loses one with all four red. Stop on the level, target the next level.",
+    description: "Every 5 minutes it checks NIFTY against the Linear GANN levels (25281, 25601, 25921 …) and the ALPHA boxes: RSI, ADX, EMA21 and EMA50. LONG: NIFTY dipped below a level in the last 75 candles and now closes back above it, with all four boxes green → it buys one lot of the ATM call. SHORT: the mirror below a level with all four boxes red → the ATM put. The stop-loss is a 5-minute close back across the level, the target is the next GANN level, and everything is closed at 3:15 pm.",
+    builtFor: { title: "Trend days that start at a GANN level", points: ["NIFTY reclaims a level and runs to the next one", "RSI, ADX and the EMAs all agree", "Moves big enough to beat the option's time decay"] },
+    struggles: { title: "Choppy days around a level", points: ["NIFTY keeps crossing the same level", "Small moves eaten by spread and time decay", "Late-day setups with little time left"] },
+    risks: [
+      "Backtest on NIFTY points: only about 1 in 10 trades reaches the next level; 6 of 13 months lost money and the worst run was 12 losses in a row.",
+      "The average gain (about 4 NIFTY points a trade) is below the estimated option cost of spread and decay, so bought options may lose overall.",
+      "Started by hand each day; it has no auto-start.",
+    ],
+    steps: [
+      "Indicators on 5-minute NIFTY candles: Linear GANN levels, RSI 14, ADX 14 (DI+ / DI−), EMA 21, EMA 50.",
+      "LONG: a close below the GANN level in the last 75 candles, now a close above it, RSI > 50, DI+ > DI−, close above EMA 21 and EMA 50 → BUY 1 lot ATM CALL.",
+      "SHORT: a close above the level, now a close below it, RSI < 50, DI− > DI+, close below EMA 21 and EMA 50 → BUY 1 lot ATM PUT.",
+      "Stop-loss: a 5-minute close back across the GANN level. Target: NIFTY reaches the next GANN level.",
+      "Entries 9:20 am – 2:45 pm, one position at a time, at most 3 trades a day. Square-off at 3:15 pm.",
+      "Start it with: python strategies\\gann_buying\\paper_bot.py (from backend).",
+    ],
+  },
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -234,6 +283,17 @@ export const lots = (qty: number | string) => {
 };
 
 export const legPnl = (leg: Leg) => (leg.last - leg.entry) * leg.side * leg.qty;
+
+/** A bot's paper account: capital, booked and open P&L, current value. */
+export function account(id: BotId, data: BotData | undefined) {
+  const state = data?.state;
+  const capital = state?.capital || BOTS[id].capital;
+  const legs = state?.legs || [];
+  const open = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
+  const booked = state?.realized || 0;
+  const equity = capital + booked + open;
+  return { capital, legs, open, booked, equity, change: equity - capital, returnPct: (equity / capital - 1) * 100, costs: state?.costs || 0 };
+}
 
 /** Bot timestamps are India time: "2026-12-07 09:30:00", or ISO with or without an offset. */
 export function parseIst(value?: string | null): Date | null {
@@ -356,10 +416,14 @@ export function tradeEvents(trades: Row[]): TradeEvent[] {
     else if (has(/^WEEKLY_ROLL$/)) { title = "Weekly roll: last week's options closed, new week opened"; tone = "accent"; }
     else if (has(/^MONTHLY_ROLL$/)) { title = "Futures rolled to the next month"; tone = "accent"; }
     else if (has(/^HEDGE40_|^STRADDLE_/)) { title = "Stop follow-up: straddle sold with 40% hedges"; tone = "warn"; }
+    else if (rows.some(row => row.role === "TARGET" && row.side === "SELL")) { title = "Target hit: NIFTY reached the next GANN level"; tone = "good"; }
     else if (has(/^TARGET$/)) { title = "Target hit: option bought back 60 points lower"; tone = "good"; }
     else if (has(/^SQUARE_OFF$/)) { title = "3:15 pm square-off"; tone = "idle"; }
     else if (has(/^SELL_PE$/)) { title = "Bullish setup: sold the ATM put"; tone = "accent"; }
     else if (has(/^SELL_CE$/)) { title = "Bearish setup: sold the ATM call"; tone = "accent"; }
+    else if (has(/^STOP_LOSS$/)) { title = "Stop-loss: closed back across the GANN level"; tone = "bad"; }
+    else if (has(/^BUY_CE$/)) { title = "LONG at a GANN level: bought the ATM call"; tone = "accent"; }
+    else if (has(/^BUY_PE$/)) { title = "SHORT at a GANN level: bought the ATM put"; tone = "accent"; }
     if (rows.every(isStockRow)) {          // ALPHA green: stock delivery orders at the 3:20 decision
       const sold = rows.filter(row => row.action === "SELL").map(row => row.symbol);
       const bought = rows.filter(row => row.action === "BUY").map(row => row.symbol);

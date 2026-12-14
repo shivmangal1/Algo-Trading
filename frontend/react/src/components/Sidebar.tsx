@@ -1,7 +1,7 @@
 import type { Route } from "../App";
 import { bookModeRows } from "../lib/books";
 import { useStore } from "../state/store";
-import { IconBolt, IconBook, IconChevronLeft, IconGrid, IconHistory, IconLayers, IconPulse, IconSearch, IconTerminal } from "./icons";
+import { IconBolt, IconBook, IconChevronLeft, IconGrid, IconHeart, IconHistory, IconLayers, IconPulse, IconSearch, IconTerminal } from "./icons";
 
 export function Sidebar({ route, collapsed, onToggle }: { route: Route; collapsed: boolean; onToggle: () => void }) {
   const { data, books } = useStore();
@@ -9,11 +9,12 @@ export function Sidebar({ route, collapsed, onToggle }: { route: Route; collapse
   const openPositions = [...bookModeRows(books.positions, "live"), ...bookModeRows(books.positions, "paper")]
     .filter(row => Number(row.quantity) !== 0).length;
   const items: { route: Route; label: string; icon: React.ReactNode; count?: number }[] = [
-    { route: "overview", label: "Overview", icon: <IconGrid /> },
+    { route: "overview", label: "Dashboard", icon: <IconGrid /> },
     { route: "strategies", label: "Strategies", icon: <IconBolt />, count: active || undefined },
     { route: "console", label: "Live console", icon: <IconTerminal /> },
     { route: "books", label: "Trading books", icon: <IconBook />, count: openPositions || undefined },
     { route: "chain", label: "Option chain", icon: <IconLayers /> },
+    { route: "watchlist", label: "Watchlist", icon: <IconHeart /> },
     { route: "scanner", label: "Scanner", icon: <IconSearch /> },
     { route: "backtest", label: "Backtest", icon: <IconHistory /> },
     { route: "paperbot", label: "Paper bots", icon: <IconPulse /> },

@@ -1,4 +1,5 @@
 import { StrategyCard } from "../components/StrategyCard";
+import { Telemetry } from "../components/Telemetry";
 import { IconTerminal } from "../components/icons";
 import { strategySlots } from "../lib/env";
 import type { Scope } from "../lib/types";
@@ -18,6 +19,7 @@ export function StrategiesPage() {
       <div className="cards">
         {Object.entries(slots).map(([key, slot]) => <StrategyCard key={key} strategyKey={key} scope={(slot.scope || "FNO") as Scope} />)}
       </div>
+      <Telemetry />
     </>
   );
 }

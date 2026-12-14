@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { EquityChart, type EquityPoint } from "../components/EquityChart";
 import { IconChevronLeft, IconLink, IconRefresh } from "../components/icons";
 import { MonthGrid } from "../components/MonthGrid";
 import { RecordChart } from "../components/RecordChart";
-import { Alert, Spinner } from "../components/ui";
+import { Alert, Overlay, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { marketNumber, marketSession, money, pnlTone, signedMoney } from "../lib/format";
 import {
-  BOTS, MANUAL_BOTS, ago, botStatus, isAlphaBot, dayLabel, isStockRow, legPnl, lots, monthLabel, nextMonday, nextRollover, nextSession, parseIst, prettySymbol, riskLevel,
+  BOTS, MANUAL_BOTS, account, ago, botStatus, isAlphaBot, dayLabel, isStockRow, legPnl, lots, monthLabel, nextMonday, nextRollover, nextSession, parseIst, prettySymbol, riskLevel,
   rupees, signedPercent, signedRupees, timeLabel, tradeEvents,
   type BotData, type BotId, type BotRecord, type Leg, type Status,
 } from "../lib/paperbot";
@@ -22,16 +23,6 @@ const IDS = Object.keys(BOTS) as BotId[];
 
 const percent = (value: number) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(2)}%`;
 const points = (value: number) => `${Math.round(Math.abs(value)).toLocaleString("en-IN")} pts`;
-
-function account(id: BotId, data: BotData | undefined) {
-  const state = data?.state;
-  const capital = state?.capital || BOTS[id].capital;
-  const legs = state?.legs || [];
-  const open = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
-  const booked = state?.realized || 0;
-  const equity = capital + booked + open;
-  return { capital, legs, open, booked, equity, change: equity - capital, returnPct: (equity / capital - 1) * 100, costs: state?.costs || 0 };
-}
 
 function StatusPill({ status }: { status: Status }) {
   return (
@@ -61,9 +52,19 @@ function nextStep(id: BotId, data: BotData | undefined): string {
     return leg ? `Holding sold ${prettySymbol(leg.symbol)} · stop ${marketNumber(state?.stop)} · target ${marketNumber(state?.target)}`
       : `Checks every 5-minute candle 9:30 am – 2:45 pm · ${state?.trades_today || 0}/3 trades today`;
   }
+  if (id === "gann-buying") {
+    const leg = state?.legs[0];
+    return leg ? `Holding bought ${prettySymbol(leg.symbol)} · stop a close across ${marketNumber(state?.level)} · target NIFTY ${marketNumber(state?.target)}`
+      : `Checks every 5-minute candle 9:20 am – 2:45 pm · ${state?.trades_today || 0}/3 trades today`;
+  }
   if (id === "om") {
     return state?.legs.length ? `Holding a ${state.side === "BULL" ? "bull put" : "bear call"} spread · target ${marketNumber(state.target)} / stop ${marketNumber(state.stop)} on its value`
       : `Next trend check ${dayLabel(nextMonday(), true)} 3:15 pm`;
+  }
+  if (id === "delta-calendar") {
+    if (!state?.legs.length) return "Opens the next calendar as soon as it runs in market hours";
+    return state.kept ? `Holding only the far sold ${state.kept === "CE" ? "call" : "put"} until ${dayLabel(parseIst(state.far_expiry || ""))}`
+      : `Holding the ${dayLabel(parseIst(state.expiry || ""))} calendar · stops: bought call 200, bought put 180`;
   }
   if (id === "blaze-butterfly") {
     return state?.legs.length ? `Holding the ${dayLabel(parseIst(state.expiry || ""))} butterfly · exits at ±1% (${signedMoney(state.target || 0)}) or 3:16 pm the day before expiry`
@@ -211,6 +212,40 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
         ) : null}
       </>
     );
+  } else if (id === "gann-buying") {
+    const leg = state?.legs[0];
+    const last = state?.last_signal;
+    const long = state?.side === "LONG";
+    if (leg) {
+      headline = <>Bought the <b>{prettySymbol(leg.symbol)}</b> at {marketNumber(leg.entry)} (<b className={long ? "positive" : "negative"}>{state?.side}</b> at GANN {marketNumber(state?.level)}). Now <b>{marketNumber(leg.last)}</b>, P&amp;L <b className={pnlTone(legPnl(leg))}>{signedMoney(legPnl(leg))}</b>.</>;
+      body = <>It sells when a 5-minute candle closes back {long ? "below" : "above"} {marketNumber(state?.level)} (stop-loss), when NIFTY reaches {marketNumber(state?.target)} (the next GANN level, target), or at 3:15 pm.</>;
+      if (spot) {
+        meter = long
+          ? <RangeMeter value={spot} valueLabel="NIFTY" low={state?.level} lowLabel="Stop (GANN)" high={state?.target} highLabel="Target (GANN)" entry={state?.entry_spot} minPad={20} />
+          : <RangeMeter value={spot} valueLabel="NIFTY" low={state?.target} lowLabel="Target (GANN)" high={state?.level} highLabel="Stop (GANN)" entry={state?.entry_spot} minPad={20} />;
+      }
+    } else {
+      headline = <>No position. Next check when the current 5-minute candle closes{state?.trades_today ? <> · <b>{state.trades_today}/3</b> trades today</> : null}.</>;
+      body = <>NIFTY regains a GANN level with all four ALPHA boxes green → buy the ATM call; loses one with all four red → buy the ATM put. Entries 9:20 am – 2:45 pm.</>;
+    }
+    meter = (
+      <>
+        {meter}
+        {last?.checks ? (
+          <div className="ni-checks">
+            <small className="muted">Last candle {last.time.slice(11)} · close {marketNumber(last.close)}{last.level ? ` · GANN ${marketNumber(last.level)}` : ""}{last.ema50 ? ` · EMA50 ${marketNumber(last.ema50)}` : ""}{last.signal ? ` · ${last.signal} SETUP` : ""}</small>
+            <div className="ni-cols">
+              {(["LONG", "SHORT"] as const).map(name => (
+                <ul key={name}>
+                  <li><b>{name === "LONG" ? "LONG → buy CALL" : "SHORT → buy PUT"}</b> {(last.checks[name] || []).filter(([, ok]) => ok).length}/{(last.checks[name] || []).length}</li>
+                  {(last.checks[name] || []).map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}
+                </ul>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </>
+    );
   } else if (id === "om") {
     const legs = state?.legs || [];
     const signal = state?.last_signal as unknown as {
@@ -243,6 +278,35 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
               ))}
             </div>
             {signal.credit_checks.length ? <ul>{signal.credit_checks.map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}</ul> : null}
+          </div>
+        </>
+      );
+    }
+  } else if (id === "delta-calendar") {
+    const legs = state?.legs || [];
+    const plan = state?.last_plan;
+    if (legs.length) {
+      const open = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
+      const net = state?.net_points || 0;
+      const bought = (kind: string) => marketNumber(legs.find(leg => leg.side > 0 && leg.kind === kind)?.last);
+      if (state?.kept) {
+        headline = <>Holding only <b>{prettySymbol(legs[0].symbol)}</b>, sold at {marketNumber(legs[0].entry)}. Open P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>.</>;
+        body = <>The bought {state.kept === "CE" ? "call" : "put"} hit its stop-loss, so the other five legs were closed. This option has no stop-loss and is held to <b>{dayLabel(parseIst(state.far_expiry || ""))}</b>, 3:16 pm.</>;
+      } else {
+        headline = <>Holding the <b>{dayLabel(parseIst(state?.expiry || ""))}</b> / <b>{dayLabel(parseIst(state?.far_expiry || ""))}</b> calendar. Open P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>.</>;
+        body = <>Opened for a net {net >= 0 ? "credit" : "debit"} of {marketNumber(Math.abs(net))} points. Bought call {bought("CE")} (stop 200), bought put {bought("PE")} (stop 180). With no stop it closes on the near expiry at 3:16 pm.</>;
+      }
+    } else {
+      headline = <>No position. It opens the next calendar as soon as it runs in market hours.</>;
+      body = <>Six NIFTY options over two expiries, each strike chosen by its delta.</>;
+    }
+    if (plan) {
+      meter = (
+        <>
+          {meter}
+          <div className="ni-checks">
+            <small className="muted">Last entry check {timeLabel(parseIst(plan.time))} · NIFTY {marketNumber(plan.spot)} · {plan.ok ? "TRADED" : "NO TRADE"}</small>
+            <ul>{plan.checks.map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}</ul>
           </div>
         </>
       );
@@ -387,6 +451,386 @@ function Positions({ legs }: { legs: Leg[] }) {
               );
             })}
           </table>
+        </div>
+      ) : <div className="empty"><span>The bot has no open position.</span></div>}
+    </section>
+  );
+}
+
+const MONTH_CODES = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const ROLE_NOTES: Record<string, string> = {
+  FUTURE: "Trend future", SOLD_CE: "Sold ATM call", SOLD_PE: "Sold ATM put",
+  HEDGE10_CE: "Hedge call", HEDGE10_PE: "Hedge put", HEDGE40_CE: "Straddle hedge", HEDGE40_PE: "Straddle hedge",
+  STRADDLE_CE: "Straddle call", STRADDLE_PE: "Straddle put",
+};
+
+/** 1 = opened at the rollover (★), 2 = opened when the stop-loss converted the position (★★). */
+const legPhase = (role: string) => (/^(HEDGE40|STRADDLE)_/.test(role) ? 2 : 1);
+
+/** Every Trishul stop-loss hit, rebuilt from the ledger: the future it closed and the straddle that replaced it. */
+function stopHits(trades: BotData["trades"]) {
+  return trades.flatMap((row, index) => {
+    if (row.action !== "CLOSE" || row.role !== "STOP") return [];
+    const opened = [...trades.slice(0, index)].reverse().find(item => item.action === "OPEN" && item.symbol === row.symbol && item.cycle === row.cycle);
+    const added = trades.filter(item => item.action === "OPEN" && item.cycle === row.cycle && /^(STRADDLE|HEDGE40)_/.test(item.role) && item.time >= row.time);
+    const straddle = added.find(item => /^STRADDLE_/.test(item.role));
+    const strike = straddle ? /(\d+)(CE|PE)$/.exec(straddle.symbol)?.[1] : undefined;
+    const pnl = Number(row.realized_pnl) + (opened ? Number(opened.realized_pnl) : 0);    // entry + exit charges included
+    return [{ row, opened, strike, added, pnl }];
+  }).reverse();
+}
+
+/** The stop-loss hit of the running cycle, opened from the "SL details" button. */
+function StopDetails({ data, onClose }: { data: BotData; onClose: () => void }) {
+  const cycle = data.state?.cycle;
+  const hit = stopHits(data.trades).find(item => item.row.cycle === cycle?.cycle_id);
+  if (!cycle || !hit) return <div className="fno-sld"><span className="muted">No stop-loss record found for this cycle in the trade log.</span></div>;
+  const { row, opened, strike, added, pnl } = hit;
+  const long = cycle.direction === "LONG";
+  const entry = opened ? Number(opened.price) : cycle.future_entry;
+  const exit = Number(row.price);
+  const points = (exit - entry) * (long ? 1 : -1);
+  const slippage = (exit - cycle.stop) * (long ? 1 : -1);      // negative = filled worse than the stop
+  return (
+    <div className="fno-sld" role="region" aria-label="Stop-loss details">
+      <div className="fno-sld-head">
+        <strong>Stop-loss hit · {timeLabel(parseIst(cycle.stop_hit))}</strong>
+        <button type="button" className="btn ghost sm" onClick={onClose}>Close</button>
+      </div>
+      <dl className="fno-sld-grid">
+        <div><dt>Contract closed</dt><dd><span className="fno-stars">★</span>{prettySymbol(row.symbol)} <small className="muted">{row.symbol}</small></dd></div>
+        <div><dt>Position</dt><dd>{long ? "Long" : "Short"} · {row.qty} qty ({lots(row.qty)})</dd></div>
+        <div><dt>Entry</dt><dd className="num">{marketNumber(entry)} <small className="muted">{opened ? dayLabel(parseIst(opened.time)) : ""}</small></dd></div>
+        <div><dt>Stop-loss level</dt><dd className="num">{marketNumber(cycle.stop)} <small className="muted">entry {long ? "−" : "+"} sold premium {marketNumber(cycle.sold_premium)}</small></dd></div>
+        <div><dt>Exit fill</dt><dd className="num">{marketNumber(exit)} <small className={slippage < 0 ? "negative" : "muted"}>{slippage < 0 ? `${Math.abs(slippage).toFixed(2)} pts past the stop` : "at or better than the stop"}</small></dd></div>
+        <div><dt>Move</dt><dd className={`num ${pnlTone(points)}`}>{points > 0 ? "+" : "−"}{Math.abs(points).toFixed(2)} pts</dd></div>
+        <div><dt>Booked P&amp;L</dt><dd className={`num ${pnlTone(pnl)}`}><b>{signedMoney(pnl)}</b> <small className="muted">charges included</small></dd></div>
+        <div><dt>Then opened ★★</dt><dd>{strike ? `Short straddle ${strike}` : "—"}{added.length ? <small className="muted"> · {added.map(item => prettySymbol(item.symbol)).join(", ")}</small> : null}</dd></div>
+      </dl>
+    </div>
+  );
+}
+
+function StopRecord({ data }: { data: BotData }) {
+  const hits = stopHits(data.trades);
+  return (
+    <section className="card fno-sl" aria-label="Stop-loss record">
+      <div className="card-head">
+        <div><h2>Stop-loss record</h2><p>Every time the future hit its stop: what was closed, at what loss, and the ★★ straddle that replaced it. Newest first.</p></div>
+      </div>
+      {hits.length ? (
+        <div className="table-wrap">
+          <table className="fno-table">
+            <thead>
+              <tr><th>Cycle</th><th>Stop hit</th><th>Contract closed</th><th>Position</th><th className="numeric">Qty</th><th className="numeric">Entry</th><th className="numeric">Exit</th><th className="numeric">Booked P&amp;L</th><th>Then opened</th></tr>
+            </thead>
+            <tbody>
+              {hits.map(({ row, opened, strike, pnl }) => (
+                <tr key={row.time + row.symbol}>
+                  <td className="num">{row.cycle || "—"}</td>
+                  <td className="num">{timeLabel(parseIst(row.time))}</td>
+                  <td><span className="fno-stars">★</span><span className="fno-contract">{prettySymbol(row.symbol)}</span><small className="muted">{row.symbol}</small></td>
+                  <td className="fno-side"><span className={row.side === "SELL" ? "positive" : "negative"}>{row.side === "SELL" ? "Long" : "Short"}</span></td>
+                  <td className="numeric num">{row.qty}</td>
+                  <td className="numeric num">{opened ? marketNumber(Number(opened.price)) : "—"}</td>
+                  <td className="numeric num">{marketNumber(Number(row.price))}</td>
+                  <td className={`numeric num ${pnlTone(pnl)}`}>{signedMoney(pnl)}</td>
+                  <td>{strike ? <><span className="fno-stars">★★</span>Short straddle {strike} + 40% hedges</> : <span className="muted">—</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <div className="empty"><span>No stop-loss hit yet.</span></div>}
+    </section>
+  );
+}
+
+/** Broker-style contract name: NIFTY-29-DEC-2026-24500-PE, or NIFTY-29-DEC-2026-FUT. */
+function contractName(leg: Leg): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(leg.expiry || "");
+  if (!match) return leg.symbol;
+  const date = `${match[3]}-${MONTH_CODES[Number(match[2]) - 1]}-${match[1]}`;
+  return leg.kind === "FUT" ? `NIFTY-${date}-FUT` : `NIFTY-${date}-${leg.strike}-${leg.kind}`;
+}
+
+/** Broker-style summary bar: open F&O P&L and the day's gain (live value against the last close before today). */
+function FnoBar({ id, data }: { id: BotId; data: BotData }) {
+  const legs = data.state?.legs || [];
+  const total = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
+  const today = istDay();
+  const before = [...data.daily].reverse().find(row => row.date.slice(0, 10) < today);
+  const dayGain = data.live && data.live.time.slice(0, 10) === today ? data.live.equity - (before ? Number(before.equity) : account(id, data).capital) : null;
+  return (
+    <div className="fno-bar">
+      <div><span>P&amp;L (FUT/OPT : Open Positions)</span><b className={`num ${pnlTone(total)}`}>{signedMoney(total)}</b></div>
+      <div><span>Day's Gain/Loss</span><b className={`num ${pnlTone(dayGain)}`}>{dayGain == null ? "—" : signedMoney(dayGain)}</b></div>
+      <small className="muted">{legs.length ? `${legs.length} legs · live prices every minute` : "Nothing open"}{data.live?.time ? ` · ${timeLabel(parseIst(data.live.time))}` : ""}</small>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Future Rollover: same board, partial SL/target exits
+
+const ROLLOVER_NOTES: Record<string, string> = {
+  LONG_NEAR: "Long near month", SHORT_FAR: "Short far month",
+  BUY_CE: "Bought call (hedge)", BUY_PE: "Bought put (hedge)", SELL_CE: "Sold call", SELL_PE: "Sold put",
+};
+const SOLD_LOTS = 4, EXIT_LOTS = 2;
+
+/** Every Future Rollover stop-loss / target buy-back, rebuilt from the ledger. Newest first. */
+function rolloverExits(trades: BotData["trades"]) {
+  return trades.flatMap((row, index) => {
+    const match = /^SOLD_(STOP|TARGET)_(CE|PE)$/.exec(row.role || "");
+    if (row.action !== "CLOSE" || !match) return [];
+    const opened = [...trades.slice(0, index)].reverse().find(item => item.action === "OPEN" && item.symbol === row.symbol);
+    const entry = opened ? Number(opened.price) : 0;
+    const reason = match[1] as "STOP" | "TARGET", kind = match[2] as "CE" | "PE";
+    const level = reason === "STOP" ? entry * 1.35 : entry * 0.55;
+    return [{ row, opened, entry, reason, kind, level, pnl: Number(row.realized_pnl) }];
+  }).reverse();
+}
+
+function exitLabel(reason: "STOP" | "TARGET") { return reason === "STOP" ? "SL hit" : "Target hit"; }
+
+/** This week's buy-backs, opened from the header button. */
+function RolloverDetails({ data, onClose }: { data: BotData; onClose: () => void }) {
+  const week = data.state?.week;
+  const hits = rolloverExits(data.trades).filter(item => item.row.cycle === week?.key);
+  const sold = (kind: "CE" | "PE") => data.state?.legs.find(leg => leg.role === `SELL_${kind}`);
+  return (
+    <div className="fno-sld" role="region" aria-label="Stop-loss and target details">
+      <div className="fno-sld-head">
+        <strong>Week {week?.key}: stop-loss / target buy-backs</strong>
+        <button type="button" className="btn ghost sm" onClick={onClose}>Close</button>
+      </div>
+      {hits.length ? hits.map(({ row, entry, reason, kind, pnl }) => {
+        const planned = week ? (reason === "STOP" ? week[kind === "CE" ? "ce_stop" : "pe_stop"] : week[kind === "CE" ? "ce_target" : "pe_target"]) : 0;
+        const exit = Number(row.price);
+        const slip = reason === "STOP" ? planned - exit : planned - exit;     // buy-back: lower fill is better
+        const left = sold(kind);
+        return (
+          <dl key={row.time + row.symbol} className={`fno-sld-grid fno-sld-item ${reason === "STOP" ? "stop" : "target"}`}>
+            <div><dt>{exitLabel(reason)}</dt><dd><b>{timeLabel(parseIst(row.time))}</b></dd></div>
+            <div><dt>Contract</dt><dd>{left ? contractName(left) : prettySymbol(row.symbol)} <small className="muted">{row.symbol}</small></dd></div>
+            <div><dt>Bought back</dt><dd className="num">{row.qty} qty ({lots(row.qty)}) of {SOLD_LOTS} sold</dd></div>
+            <div><dt>Sold at</dt><dd className="num">{marketNumber(entry)}</dd></div>
+            <div><dt>{reason === "STOP" ? "Stop-loss level (+35%)" : "Target level (−45%)"}</dt><dd className="num">{marketNumber(planned)}</dd></div>
+            <div><dt>Buy-back fill</dt><dd className="num">{marketNumber(exit)} <small className={slip < 0 ? "negative" : "muted"}>{slip < 0 ? `${Math.abs(slip).toFixed(2)} pts worse than the level` : "at or better than the level"}</small></dd></div>
+            <div><dt>Booked P&amp;L</dt><dd className={`num ${pnlTone(pnl)}`}><b>{signedMoney(pnl)}</b> <small className="muted">charges included</small></dd></div>
+            <div><dt>Still open</dt><dd className="num">{left ? `${lots(left.qty)} · now ${marketNumber(left.last)} · ${signedMoney(legPnl(left))}` : "—"} <small className="muted">no stop, rolls Monday</small></dd></div>
+          </dl>
+        );
+      }) : <span className="muted">No buy-back found for this week in the trade log.</span>}
+    </div>
+  );
+}
+
+function RolloverPositions({ data }: { data: BotData }) {
+  const [showExits, setShowExits] = useState(false);
+  const state = data.state;
+  const week = state?.week;
+  const pair = state?.pair;
+  const spot = data.live?.spot;
+  const legs = state?.legs || [];
+  const exitOf = (leg: Leg) => (leg.role === "SELL_CE" ? week?.ce_exit : leg.role === "SELL_PE" ? week?.pe_exit : "") || "";
+  const groups = [
+    { key: "fut", title: "Futures calendar", note: pair ? `long ${prettySymbol(pair.near_symbol)}, short ${prettySymbol(pair.far_symbol)} · rolls ${dayLabel(parseIst(pair.near_expiry))} 3 pm` : "rolls on expiry day",
+      rows: legs.filter(leg => leg.kind === "FUT").sort((a, b) => a.expiry.localeCompare(b.expiry)) },
+    { key: "opt", title: `Weekly options${week ? ` · week ${week.key}` : ""}`, note: week ? `sold ${dayLabel(parseIst(week.sell_expiry))} expiry, bought ${dayLabel(parseIst(week.buy_expiry))} · net premium ${marketNumber(week.credit)} pts · rolls Monday` : "",
+      rows: legs.filter(leg => leg.kind !== "FUT").sort((a, b) => (a.strike || 0) - (b.strike || 0) || a.kind.localeCompare(b.kind)) },
+  ].filter(group => group.rows.length);
+  const total = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
+  const exits = (["CE", "PE"] as const).map(kind => ({ kind, reason: (week?.[kind === "CE" ? "ce_exit" : "pe_exit"] || "") as "" | "STOP" | "TARGET" })).filter(item => item.reason);
+  const trigger = (leg: Leg) => {
+    if (!week || leg.side > 0 || leg.kind === "FUT") return leg.kind === "FUT" ? "—" : "";
+    if (exitOf(leg)) return "NA";
+    const prefix = leg.role === "SELL_CE" ? "ce" : "pe";
+    return <>SL {marketNumber(week[`${prefix}_stop`])}<small className="muted">target {marketNumber(week[`${prefix}_target`])}</small></>;
+  };
+  return (
+    <section className="card fno" aria-label="Open positions">
+      <FnoBar id="future-rollover" data={data} />
+      {legs.length ? (
+        <div className="fno-group">
+          <header className="fno-head">
+            <span className="fno-mark" aria-hidden="true">–</span>
+            <strong>NIFTY</strong><span className="fno-tag">NFO</span>
+            {exits.map(({ kind, reason }) => (
+              <span key={kind} className={`badge ${reason === "STOP" ? "sell" : "buy"}`}>{kind === "CE" ? "Call" : "Put"} · {exitLabel(reason as "STOP" | "TARGET").toLowerCase()}</span>
+            ))}
+            {exits.length ? (
+              <button type="button" className={`btn sm fno-sl-btn${showExits ? " on" : ""}`} aria-expanded={showExits} onClick={() => setShowExits(value => !value)}>
+                {showExits ? "Hide details" : exits.some(item => item.reason === "STOP") ? "SL details" : "Target details"}
+              </button>
+            ) : null}
+            <small className="muted">Paper trading · NRML</small>
+          </header>
+          {showExits && exits.length ? <RolloverDetails data={data} onClose={() => setShowExits(false)} /> : null}
+          <div className="table-wrap">
+            <table className="fno-table">
+              <thead>
+                <tr>
+                  <th>Contract</th><th>Position</th><th className="numeric">Qty</th><th className="numeric">Avg. Cost Price</th>
+                  <th className="numeric">Spot Price</th><th className="numeric">LTP</th><th className="numeric">Trigger Price</th><th className="numeric">P&amp;L</th>
+                </tr>
+              </thead>
+              {groups.map(group => {
+                const subtotal = group.rows.reduce((sum, leg) => sum + legPnl(leg), 0);
+                return (
+                  <tbody key={group.key} className={`fno-phase ${group.key === "fut" ? "p1" : "p2"}`}>
+                    <tr className="fno-phase-row">
+                      <td colSpan={7}>{group.title}<small className="muted"> · {group.note}</small></td>
+                      <td className={`numeric num ${pnlTone(subtotal)}`}>{signedMoney(subtotal)}</td>
+                    </tr>
+                    {group.rows.map(leg => {
+                      const pnl = legPnl(leg);
+                      const exit = exitOf(leg) as "" | "STOP" | "TARGET";
+                      return (
+                        <tr key={leg.symbol + leg.role} className={exit ? `fno-exited ${exit === "STOP" ? "stop" : "target"}` : ""}>
+                          <td>
+                            <span className="fno-contract">{contractName(leg)}</span>
+                            {exit ? <span className={`fno-chip ${exit === "STOP" ? "stop" : "target"}`}>{exitLabel(exit)} · {EXIT_LOTS} lots bought back</span> : null}
+                            <small className="muted">{ROLLOVER_NOTES[leg.role] || leg.role} · since {dayLabel(parseIst(leg.opened))}</small>
+                          </td>
+                          <td className="fno-side"><span className={leg.side > 0 ? "positive" : "negative"}>{leg.side > 0 ? "Buy" : "Sell"}</span></td>
+                          <td className="numeric num">{leg.qty}<small className="muted">{lots(leg.qty)}{exit ? ` left of ${SOLD_LOTS}` : ""}</small></td>
+                          <td className="numeric num">{marketNumber(leg.entry)}</td>
+                          <td className="numeric num">{spot ? marketNumber(spot) : "—"}</td>
+                          <td className="numeric num fno-ltp">{marketNumber(leg.last)}</td>
+                          <td className="numeric num">{trigger(leg)}</td>
+                          <td className={`numeric num ${pnlTone(pnl)}`}>{signedMoney(pnl)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                );
+              })}
+              <tfoot>
+                <tr><td colSpan={7}>Group Total</td><td className={`numeric num ${pnlTone(total)}`}>{signedMoney(total)}</td></tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      ) : <div className="empty"><span>The bot has no open position.</span></div>}
+    </section>
+  );
+}
+
+function RolloverRecord({ data }: { data: BotData }) {
+  const hits = rolloverExits(data.trades);
+  return (
+    <section className="card fno-sl" aria-label="Stop-loss and target record">
+      <div className="card-head">
+        <div><h2>Stop-loss &amp; target record</h2><p>Every time a sold option hit +35% (stop-loss) or −45% (target) and {EXIT_LOTS} of its {SOLD_LOTS} lots were bought back. Newest first.</p></div>
+      </div>
+      {hits.length ? (
+        <div className="table-wrap">
+          <table className="fno-table">
+            <thead>
+              <tr><th>Week</th><th>Hit</th><th>Exit</th><th>Contract</th><th className="numeric">Qty bought back</th><th className="numeric">Sold at</th><th className="numeric">Level</th><th className="numeric">Fill</th><th className="numeric">Booked P&amp;L</th></tr>
+            </thead>
+            <tbody>
+              {hits.map(({ row, entry, reason, level, pnl }) => (
+                <tr key={row.time + row.symbol}>
+                  <td className="num">{row.cycle || "—"}</td>
+                  <td className="num">{timeLabel(parseIst(row.time))}</td>
+                  <td><span className={`fno-chip ${reason === "STOP" ? "stop" : "target"}`}>{exitLabel(reason)}</span></td>
+                  <td><span className="fno-contract">{prettySymbol(row.symbol)}</span><small className="muted">{row.symbol}</small></td>
+                  <td className="numeric num">{row.qty}<small className="muted">{lots(row.qty)}</small></td>
+                  <td className="numeric num">{entry ? marketNumber(entry) : "—"}</td>
+                  <td className="numeric num">{entry ? marketNumber(level) : "—"}</td>
+                  <td className="numeric num">{marketNumber(Number(row.price))}</td>
+                  <td className={`numeric num ${pnlTone(pnl)}`}>{signedMoney(pnl)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <div className="empty"><span>No stop-loss or target hit yet.</span></div>}
+    </section>
+  );
+}
+
+/** Trishul's legs as a broker F&O positions board: summary bar, one NFO group, a group total. */
+function FnoPositions({ data }: { data: BotData }) {
+  const [showStop, setShowStop] = useState(false);
+  const state = data.state;
+  const cycle = state?.cycle;
+  const legs = [...(state?.legs || [])].sort((a, b) =>
+    (a.kind === "FUT" ? 0 : 1) - (b.kind === "FUT" ? 0 : 1) || (a.strike || 0) - (b.strike || 0) || a.kind.localeCompare(b.kind));
+  const total = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
+  const spot = data.live?.spot;
+  const trigger = (leg: Leg) => {
+    if (leg.role === "FUTURE") return cycle && !cycle.stop_hit ? marketNumber(cycle.stop) : "—";
+    return leg.side < 0 ? "NA" : "";
+  };
+  const phases = ([1, 2] as const).map(phase => ({ phase, rows: legs.filter(leg => legPhase(leg.role) === phase) })).filter(group => group.rows.length);
+  const firstOpened = (rows: Leg[]) => dayLabel(parseIst(rows.map(leg => leg.opened).sort()[0]));
+  return (
+    <section className="card fno" aria-label="Open positions">
+      <FnoBar id="trishul" data={data} />
+      {legs.length ? (
+        <div className="fno-group">
+          <header className="fno-head">
+            <span className="fno-mark" aria-hidden="true">–</span>
+            <strong>NIFTY</strong><span className="fno-tag">NFO</span>
+            {cycle ? <span className={`badge ${cycle.direction === "LONG" ? "buy" : "sell"}`}>{cycle.direction}{cycle.stop_hit ? " · stop hit" : ""}</span> : null}
+            {cycle?.stop_hit ? (
+              <button type="button" className={`btn sm fno-sl-btn${showStop ? " on" : ""}`} aria-expanded={showStop} onClick={() => setShowStop(value => !value)}>
+                {showStop ? "Hide SL details" : "SL details"}
+              </button>
+            ) : null}
+            <small className="muted">Paper trading · NRML</small>
+          </header>
+          {showStop && cycle?.stop_hit ? <StopDetails data={data} onClose={() => setShowStop(false)} /> : null}
+          <div className="table-wrap">
+            <table className="fno-table">
+              <thead>
+                <tr>
+                  <th>Contract</th><th>Position</th><th className="numeric">Qty</th><th className="numeric">Avg. Cost Price</th>
+                  <th className="numeric">Spot Price</th><th className="numeric">LTP</th><th className="numeric">Trigger Price</th><th className="numeric">P&amp;L</th>
+                </tr>
+              </thead>
+              {phases.map(({ phase, rows }) => {
+                const subtotal = rows.reduce((sum, leg) => sum + legPnl(leg), 0);
+                return (
+                <tbody key={phase} className={`fno-phase p${phase}`}>
+                  <tr className="fno-phase-row">
+                    <td colSpan={7}>
+                      <span className="fno-stars" aria-hidden="true">{"★".repeat(phase)}</span>
+                      {phase === 1 ? "Initial position" : "Added after the stop-loss"}
+                      <small className="muted"> · opened {firstOpened(rows)}{phase === 1 ? " at the monthly rollover" : cycle?.stop_hit ? ` · stop hit ${timeLabel(parseIst(cycle.stop_hit))}` : ""}</small>
+                    </td>
+                    <td className={`numeric num ${pnlTone(subtotal)}`}>{signedMoney(subtotal)}</td>
+                  </tr>
+                {rows.map(leg => {
+                  const pnl = legPnl(leg);
+                  return (
+                    <tr key={leg.symbol + leg.role}>
+                      <td>
+                        <span className="fno-stars" title={phase === 1 ? "Initial position" : "Added after the stop-loss"}>{"★".repeat(phase)}</span>
+                        <span className="fno-contract">{contractName(leg)}</span>
+                        <small className="muted">{ROLE_NOTES[leg.role] || leg.role} · since {dayLabel(parseIst(leg.opened))}</small>
+                      </td>
+                      <td className="fno-side"><span className={leg.side > 0 ? "positive" : "negative"}>{leg.side > 0 ? "Buy" : "Sell"}</span></td>
+                      <td className="numeric num">{leg.qty}<small className="muted">{lots(leg.qty)}</small></td>
+                      <td className="numeric num">{marketNumber(leg.entry)}</td>
+                      <td className="numeric num">{spot ? marketNumber(spot) : "—"}</td>
+                      <td className="numeric num fno-ltp">{marketNumber(leg.last)}</td>
+                      <td className="numeric num">{trigger(leg)}</td>
+                      <td className={`numeric num ${pnlTone(pnl)}`}>{signedMoney(pnl)}</td>
+                    </tr>
+                  );
+                })}
+                </tbody>
+                );
+              })}
+              <tfoot>
+                <tr><td colSpan={7}>Group Total</td><td className={`numeric num ${pnlTone(total)}`}>{signedMoney(total)}</td></tr>
+              </tfoot>
+            </table>
+          </div>
         </div>
       ) : <div className="empty"><span>The bot has no open position.</span></div>}
     </section>
@@ -685,6 +1129,106 @@ function Tags({ id, record, data }: { id: BotId; record?: BotRecord; data?: BotD
   );
 }
 
+const DEPLOY = {
+  dhan: { name: "Dhan", mark: "ध" },
+  zerodha: { name: "Zerodha", mark: "Z" },
+  kotak: { name: "Kotak", mark: "K" },
+} as const;
+type DeployBroker = keyof typeof DEPLOY;
+const DEPLOY_BROKERS = Object.keys(DEPLOY) as DeployBroker[];
+const PAPER_DAYS_GOAL = 20;      // about one month of trading days before real money
+
+/** The connected account of each broker, if any. */
+function useDeployAccounts() {
+  const { data } = useStore();
+  return (broker: DeployBroker) => data?.brokers?.find(item => item.broker === broker && item.initialized && item.health?.valid !== false);
+}
+
+/** "Deploy live with": one compact strip, one tile per broker. Every tile opens the same launch window. */
+function DeployDock({ id, record }: { id: BotId; record?: BotRecord }) {
+  const [broker, setBroker] = useState<DeployBroker | null>(null);
+  const accountOf = useDeployAccounts();
+  return (
+    <div className="dock" role="group" aria-label={`Deploy ${BOTS[id].short} live`}>
+      <span className="dock-label">Deploy live with</span>
+      <div className="dock-tiles">
+        {DEPLOY_BROKERS.map(key => {
+          const connected = Boolean(accountOf(key));
+          return (
+            <button key={key} type="button" className={`dock-tile ${key}`} aria-haspopup="dialog"
+              aria-label={`Deploy on ${DEPLOY[key].name}, ${connected ? "connected" : "not connected"}`} onClick={() => setBroker(key)}>
+              <span className="dock-mark" aria-hidden="true">{DEPLOY[key].mark}</span>
+              <span className="dock-name">{DEPLOY[key].name}<small className={connected ? "on" : ""}>{connected ? "Connected" : "Not linked"}</small></span>
+            </button>
+          );
+        })}
+      </div>
+      {broker ? createPortal(
+        <LaunchWindow id={id} record={record} broker={broker} onBroker={setBroker} onClose={() => setBroker(null)} />,
+        document.body,     // a card is a CSS container, which would trap the fixed overlay
+      ) : null}
+    </div>
+  );
+}
+
+/** Launch check before real money. The bots have no real-order code yet, so this window never places an order. */
+function LaunchWindow({ id, record, broker, onBroker, onClose }: {
+  id: BotId; record?: BotRecord; broker: DeployBroker; onBroker: (broker: DeployBroker) => void; onClose: () => void;
+}) {
+  const { openDialog } = useStore();
+  const accountOf = useDeployAccounts();
+  const bot = BOTS[id];
+  const { name } = DEPLOY[broker];
+  const connected = accountOf(broker);
+  const days = record?.paper.days ?? 0;
+  const ownBacktest = Boolean(record?.backtest.start) && id !== "alpha-green-1m";     // the 1-minute test borrows another bot's backtest
+  const result = ownBacktest ? record?.total.pct : days ? record?.paper.pct : undefined;
+  const fall = ownBacktest ? Math.abs(record?.max_drawdown.pnl ?? 0) : 0;
+  const steps: { title: string; detail: ReactNode; done: boolean }[] = [
+    { title: "Practised on paper", done: days >= PAPER_DAYS_GOAL, detail: `${days} of ${PAPER_DAYS_GOAL} suggested trading days` },
+    { title: "In profit after charges", done: (result ?? 0) > 0,
+      detail: result == null ? "No results yet" : `${signedPercent(result)} ${ownBacktest ? "in backtest and paper trading" : "in paper trading"}` },
+    { title: `${name} connected`, done: Boolean(connected), detail: connected ? connected.name : "Link your account to continue" },
+    { title: "Real orders switched on", done: false, detail: "Not built yet. Nothing is sent to your broker." },
+  ];
+  const ready = steps.filter(step => step.done).length;
+  return (
+    <Overlay title={`Take ${bot.short} live`} subtitle="Pick a broker and see what is left before real money." onClose={onClose}
+      footer={(
+        <>
+          <span className="status launch-note">Still virtual money</span>
+          <a className={`btn${connected ? " primary" : ""}`} style={{ textDecoration: "none" }} href={`#/paperbot/${id}/live`} onClick={onClose}>Watch paper account</a>
+          {!connected ? <button type="button" className="btn primary" onClick={() => { onClose(); openDialog({ kind: "broker", broker }); }}><IconLink size={15} />Connect {name}</button> : null}
+        </>
+      )}>
+      <div className="launch-brokers" role="group" aria-label="Broker">
+        {DEPLOY_BROKERS.map(key => (
+          <button key={key} type="button" className={`dock-tile ${key}`} aria-pressed={key === broker} data-autofocus={key === broker ? true : undefined} onClick={() => onBroker(key)}>
+            <span className="dock-mark" aria-hidden="true">{DEPLOY[key].mark}</span>
+            <span className="dock-name">{DEPLOY[key].name}<small className={accountOf(key) ? "on" : ""}>{accountOf(key) ? "Connected" : "Not linked"}</small></span>
+          </button>
+        ))}
+      </div>
+      <section aria-label="Launch check">
+        <div className="launch-head"><h3>Launch check</h3><span><b className="num">{ready}</b> of {steps.length} ready</span></div>
+        <ol className="launch-steps">
+          {steps.map((step, index) => (
+            <li key={index} className={step.done ? "done" : ""}>
+              <span className="launch-dot" aria-hidden="true">{step.done ? "✓" : index + 1}</span>
+              <div><strong>{step.title}</strong><small>{step.detail}</small></div>
+              <span className="launch-state">{step.done ? "Ready" : index === steps.length - 1 ? "Not available" : "To do"}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+      <dl className="launch-money">
+        <div><dt>Capital it is tested with</dt><dd className="num">{rupees(bot.capital)}</dd></div>
+        <div><dt>Deepest fall so far</dt><dd className={`num${fall ? " negative" : ""}`}>{fall ? `−${rupees(fall)}` : "Not known yet"}</dd></div>
+      </dl>
+    </Overlay>
+  );
+}
+
 function BotCard({ id, data, record }: { id: BotId; data?: BotData; record?: BotRecord }) {
   const bot = BOTS[id];
   const acct = account(id, data);
@@ -715,6 +1259,7 @@ function BotCard({ id, data, record }: { id: BotId; data?: BotData; record?: Bot
         <a className="btn primary" href={`#/paperbot/${id}`}>View details</a>
         <a className="btn" href={`#/paperbot/${id}/live`}>Live position</a>
       </div>
+      <DeployDock id={id} record={record} />
       </div>
     </article>
   );
@@ -748,6 +1293,7 @@ function Profile({ id, data, record }: { id: BotId; data?: BotData; record?: Bot
       </div>
       <Tags id={id} record={record} data={data} />
       <p className="bd-desc">{bot.description}</p>
+      <DeployDock id={id} record={record} />
       {record?.available ? (
         <>
           <div className="bd-metrics">
@@ -844,7 +1390,9 @@ const SHAPES: Record<BotId, { good: number[]; bad: number[] }> = {
   "alpha-green-1m": { good: [18, 22, 27, 25, 32, 38, 36, 44, 50, 48, 57, 63, 72], bad: [44, 50, 42, 52, 40, 49, 38, 50, 41, 47, 30, 42, 36] },
   "nifty-intraday": { good: [30, 31, 30, 33, 38, 44, 49, 55, 60, 64, 68, 72, 75], bad: [40, 52, 44, 58, 42, 60, 38, 56, 40, 62, 36, 54, 42] },
   "blaze-butterfly": { good: [55, 53, 54, 51, 52, 49, 50, 47, 48, 46, 47, 45, 46], bad: [50, 52, 49, 56, 62, 70, 78, 84, 88, 80, 72, 64, 22] },
+  "delta-calendar": { good: [50, 53, 49, 52, 47, 50, 46, 51, 48, 52, 49, 50, 48], bad: [52, 50, 54, 48, 40, 34, 28, 30, 24, 20, 16, 18, 12] },
   om: { good: [22, 26, 25, 31, 34, 33, 40, 44, 43, 50, 55, 54, 62], bad: [60, 52, 45, 38, 30, 26, 34, 48, 62, 70, 58, 46, 52] },
+  "gann-buying": { good: [34, 30, 28, 33, 32, 38, 44, 50, 56, 61, 66, 70, 74], bad: [44, 40, 47, 42, 48, 41, 47, 42, 49, 43, 48, 42, 46] },
 };
 
 function Shape({ values, tone }: { values: number[]; tone: "fit" | "misfit" }) {
@@ -990,7 +1538,10 @@ export function PaperBotPage() {
               <RightNow id={selected} data={data} />
               <Performance id={selected} data={data} />
             </div>
-            {isAlphaBot(selected) ? <StockPositions id={selected} data={data} /> : <Positions legs={data.state?.legs || []} />}
+            {isAlphaBot(selected) ? <StockPositions id={selected} data={data} />
+              : selected === "trishul" ? <><FnoPositions data={data} /><StopRecord data={data} /></>
+              : selected === "future-rollover" ? <><RolloverPositions data={data} /><RolloverRecord data={data} /></>
+              : <Positions legs={data.state?.legs || []} />}
             <LiveLog data={data} />
             <Activity data={data} />
           </div>

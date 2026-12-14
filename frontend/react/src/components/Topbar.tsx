@@ -245,7 +245,7 @@ export function Topbar() {
     <header className="topbar">
       <div className="clock">
         <span className={`badge ${session.open ? "good" : ""}`}><span className={`dot ${session.open ? "good pulse" : ""}`} />{session.label}</span>
-        <time className="hide-sm" dateTime={now.toISOString()}>{clockText(now)} IST</time>
+        <time dateTime={now.toISOString()}>{clockText(now)} IST</time>
       </div>
       <div className="spacer" />
       <DhanCard />
@@ -261,8 +261,8 @@ export function Topbar() {
         {theme === "dark" ? <IconSun /> : <IconMoon />}
       </button>
       <form method="post" action="/logout">
-        <button type="submit" className="btn ghost" title={`Signed in as ${dashboardUser() || "admin"}`}>
-          <IconLogout size={16} /><span className="hide-sm">{dashboardUser() || "Sign out"}</span>
+        <button type="submit" className="btn ghost" title={`Sign out ${dashboardUser() || "admin"}`} aria-label={`Sign out ${dashboardUser() || "admin"}`}>
+          <IconLogout size={16} /><span className="hide-md">{dashboardUser() || "Sign out"}</span>
         </button>
       </form>
     </header>

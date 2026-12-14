@@ -16,10 +16,12 @@ import { OverviewPage } from "./pages/Overview";
 import { PaperBotPage } from "./pages/PaperBot";
 import { ScannerPage } from "./pages/Scanner";
 import { StrategiesPage } from "./pages/Strategies";
+import { WatchlistPage } from "./pages/Watchlist";
+import { useWatchlist } from "./lib/watchlist";
 import { useStore } from "./state/store";
 
-export type Route = "overview" | "strategies" | "console" | "books" | "chain" | "scanner" | "backtest" | "paperbot";
-const ROUTES: Route[] = ["overview", "strategies", "console", "books", "chain", "scanner", "backtest", "paperbot"];
+export type Route = "overview" | "strategies" | "console" | "books" | "chain" | "scanner" | "backtest" | "paperbot" | "watchlist";
+const ROUTES: Route[] = ["overview", "strategies", "console", "books", "chain", "scanner", "backtest", "paperbot", "watchlist"];
 
 function currentRoute(): Route {
   const name = location.hash.replace(/^#\/?/, "").split("/")[0] as Route;  // "#/paperbot/<bot>" -> paperbot
@@ -34,6 +36,7 @@ export function App() {
   const [route, setRoute] = useState<Route>(currentRoute);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("shiv-sidebar") === "collapsed");
   const { dialog } = useStore();
+  const watch = useWatchlist();      // here, so price alerts arrive on every page
 
   useEffect(() => {
     const onHash = () => {
@@ -45,7 +48,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const titles: Record<Route, string> = { overview: "Overview", strategies: "Strategies", console: "Live console", books: "Trading books", chain: "Option chain", scanner: "Scanner", backtest: "Backtest", paperbot: "Paper bots" };
+    const titles: Record<Route, string> = { overview: "Dashboard", strategies: "Strategies", console: "Live console", books: "Trading books", chain: "Option chain", scanner: "Scanner", backtest: "Backtest", paperbot: "Paper bots", watchlist: "Watchlist" };
     document.title = `${titles[route]} · Shiv Algo`;
   }, [route]);
 
@@ -70,6 +73,7 @@ export function App() {
           {route === "scanner" && <ScannerPage />}
           {route === "backtest" && <BacktestPage />}
           {route === "paperbot" && <PaperBotPage />}
+          {route === "watchlist" && <WatchlistPage watch={watch} />}
         </main>
       </div>
       {dialog?.kind === "manualOrder" && <ManualOrder row={dialog.row} />}

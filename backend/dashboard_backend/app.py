@@ -2400,6 +2400,48 @@ def internal_market_feed():
     )
 
 
+# Index strip on the dashboard: label -> Kite quote key.
+MARKET_OVERVIEW_QUOTES = {
+    "NIFTY 50": "NSE:NIFTY 50",
+    "BANK NIFTY": "NSE:NIFTY BANK",
+    "MIDCAP SELECT": "NSE:NIFTY MID SELECT",
+    "FIN NIFTY": "NSE:NIFTY FIN SERVICE",
+    "INDIA VIX": "NSE:INDIA VIX",
+}
+MARKET_OVERVIEW_TTL = 4.0       # seconds: several open tabs share one Kite call
+_market_overview_cache: dict[int, tuple[float, dict[str, Any]]] = {}
+
+
+@app.get("/api/market-overview")
+@login_required
+def market_overview():
+    """Last price and change from the previous close of the main indices and India VIX."""
+    broker_id = request.args.get("brokerId", type=int)
+    broker = db.session.get(Broker, broker_id) if broker_id else None
+    if broker is None or broker.broker != "zerodha" or not broker.access_token:
+        return jsonify({"error": "Log in to Zerodha to see index prices"}), 400
+    cached = _market_overview_cache.get(broker_id)
+    if cached and time.time() - cached[0] < MARKET_OVERVIEW_TTL:
+        return jsonify(cached[1])
+    try:
+        quotes = _kite_for(broker).ohlc(list(MARKET_OVERVIEW_QUOTES.values()))
+    except Exception as exc:
+        return jsonify({"error": f"Index prices are unavailable: {exc}"}), 502
+    indices = []
+    for label, quote_key in MARKET_OVERVIEW_QUOTES.items():
+        quote = quotes.get(quote_key) or {}
+        last = quote.get("last_price")
+        close = (quote.get("ohlc") or {}).get("close")
+        change = round(last - close, 2) if last and close else None
+        indices.append({
+            "label": label, "last": last, "change": change,
+            "changePct": round(change / close * 100, 2) if change is not None else None,
+        })
+    payload = {"indices": indices, "time": datetime.now(EXCHANGE_TZ).isoformat(timespec="seconds")}
+    _market_overview_cache[broker_id] = (time.time(), payload)
+    return jsonify(payload)
+
+
 @app.get("/api/market-feed")
 @login_required
 def market_feed():
@@ -3492,6 +3534,10 @@ PAPER_BOT_DIRS = {
     "blaze-butterfly": Path(PROJECT_ROOT) / "paper_trading" / "blaze_butterfly",
     # OM: trend-filtered NIFTY weekly credit spread, Monday 3:15 pm (started by hand for now).
     "om": Path(PROJECT_ROOT) / "paper_trading" / "om",
+    # Gann Buying: buys the NIFTY ATM call/put on a GANN level regain with the 4 ALPHA boxes (started by hand for now).
+    "gann-buying": Path(PROJECT_ROOT) / "paper_trading" / "gann_buying",
+    # Delta Calendar: six NIFTY options over two expiries, strikes picked by delta, held to expiry (started by hand for now).
+    "delta-calendar": Path(PROJECT_ROOT) / "paper_trading" / "delta_calendar",
 }
 # Windows Task Scheduler entries that start each bot at 9:00 on weekdays.
 PAPER_BOT_TASKS = {"trishul": "Trishul Paper Bot", "future-rollover": "Future Rollover Paper Bot",
@@ -3604,6 +3650,16 @@ PAPER_BOT_RECORDS = {
         capital=1000000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "om" / "cap1000k_slip0.25",
         periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
         paper_dir=PAPER_BOT_DIRS["om"],
+    ),
+    "gann-buying": RecordSource(            # no option backtest (no intraday option history): paper days only
+        capital=100000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "gann_buying" / "none",
+        periods_file="trades.csv", period_pnl="realized_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["gann-buying"],
+    ),
+    "delta-calendar": RecordSource(         # one lot of each leg, 0.5-point slippage
+        capital=300000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "delta_calendar" / "base",
+        periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["delta-calendar"],
     ),
 }
 
@@ -4338,6 +4394,10 @@ ManualTicket = register_manual_trading(
     app, db, Broker, _kite_for, login_required, EXCHANGE_TZ, _strategy_trade_paths,
     live_positions_for=_manual_live_positions,
 )
+
+from dashboard_backend.watchlist import register_watchlist
+
+register_watchlist(app, db, Broker, _kite_for, login_required, EXCHANGE_TZ, INSTANCE_DIR / "watchlist.json")
 
 with app.app_context():
     db.create_all()

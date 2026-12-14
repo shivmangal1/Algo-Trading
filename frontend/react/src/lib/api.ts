@@ -9,6 +9,9 @@ export async function api<T = any>(url: string, options: RequestInit = {}): Prom
   const response = await fetch(url, {
     ...options,
     headers: { "Content-Type": "application/json", "X-Dashboard-User": dashboardUser(), ...(options.headers || {}) },
+  }).catch(failure => {
+    // The browser only says "Failed to fetch" when nothing answers, e.g. during a restart.
+    throw failure instanceof TypeError ? new Error("The dashboard server is not answering. If you just restarted it, wait a few seconds; otherwise check that python run.py is running.") : failure;
   });
   let payload: any = {};
   try {
