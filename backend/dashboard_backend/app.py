@@ -3538,10 +3538,12 @@ PAPER_BOT_DIRS = {
     "gann-buying": Path(PROJECT_ROOT) / "paper_trading" / "gann_buying",
     # Delta Calendar: six NIFTY options over two expiries, strikes picked by delta, held to expiry (started by hand for now).
     "delta-calendar": Path(PROJECT_ROOT) / "paper_trading" / "delta_calendar",
+    # Straddle Trend: positional NIFTY iron fly, rolled then hedged in a one-way trend (auto-starts at 9:00).
+    "straddle-trend": Path(PROJECT_ROOT) / "paper_trading" / "straddle_trend",
 }
 # Windows Task Scheduler entries that start each bot at 9:00 on weekdays.
 PAPER_BOT_TASKS = {"trishul": "Trishul Paper Bot", "future-rollover": "Future Rollover Paper Bot",
-                   "alpha-green": "ALPHA Green Paper Bot"}
+                   "alpha-green": "ALPHA Green Paper Bot", "straddle-trend": "Straddle Trend Paper Bot"}
 _PAPER_BOT_SCHEDULE_CACHE: dict[str, tuple[float, dict]] = {}
 
 
@@ -3660,6 +3662,11 @@ PAPER_BOT_RECORDS = {
         capital=300000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "delta_calendar" / "base",
         periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
         paper_dir=PAPER_BOT_DIRS["delta-calendar"],
+    ),
+    "straddle-trend": RecordSource(         # NSE end-of-day prices from Jul 2024, 1000-point wings, lot 65, 0.5-point slippage
+        capital=500000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "straddle_trend" / "from_2024_07_lot65_wings1000",
+        periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["straddle-trend"],
     ),
 }
 

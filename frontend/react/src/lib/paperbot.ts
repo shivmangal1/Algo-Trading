@@ -1,7 +1,7 @@
 // Paper-trading bots: data shapes and plain-language helpers for the Paper bots page.
 import { marketSession } from "./format";
 
-export type BotId = "trishul" | "future-rollover" | "alpha-green" | "alpha-green-1m" | "nifty-intraday" | "blaze-butterfly" | "om" | "gann-buying" | "delta-calendar";
+export type BotId = "trishul" | "future-rollover" | "alpha-green" | "alpha-green-1m" | "nifty-intraday" | "blaze-butterfly" | "om" | "gann-buying" | "delta-calendar" | "straddle-trend";
 /** Bots started by hand: no 9:00 auto-start task. */
 export const MANUAL_BOTS: BotId[] = ["alpha-green-1m", "nifty-intraday", "blaze-butterfly", "om", "gann-buying", "delta-calendar"];
 /** The ALPHA green stock bots: the official one and the 1-minute test account. */
@@ -33,6 +33,10 @@ export interface BotState {
   far_expiry?: string; entry_delta?: number; kept?: "" | "CE" | "PE";
   // OM (stop/target here are spread values in points; side and last_signal are shared with NIFTY intraday)
   credit?: number; last_close_check?: string;
+  // Straddle Trend (expiry, deployed, net_points and trades are shared with the butterfly)
+  future_symbol?: string; entry_future?: number; ref_price?: number; rolls?: number; hedges_used?: number;
+  hedge_entry?: number; hedge_dir?: number; position_pnl?: number; last_exit_day?: string;
+  last_check?: { time: string; future: number; action: string; move?: number; delta?: number; mtm?: number; checks: [string, boolean][] };
 }
 export interface Live { time: string; spot: number; unrealized: number; equity: number; near_future?: number; far_future?: number; cash?: number; positions?: number }
 export interface Schedule { supported: boolean; enabled: boolean; status?: string; next_run?: string; last_run?: string; last_result?: string }
@@ -232,6 +236,29 @@ export const BOTS: Record<BotId, BotProfile> = {
       "Put stop: the bought put trades at 180 or less → close everything except the far sold put.",
       "The kept option has no stop-loss. It is closed at 3:16 pm on its own expiry day.",
       "No stop hit: all six legs close at 3:16 pm on the near expiry day. After either ending, the next position opens by the same rules.",
+    ],
+  },
+  "straddle-trend": {
+    name: "Straddle Trend (NIFTY)", short: "Straddle Trend", style: "Monthly · iron fly, trend adjusted", capital: 500000, folder: "straddle_trend",
+    mark: "ST", instruments: ["NIFTY"], market: "NIFTY", direction: "Neutral", kind: "Iron fly (1000-pt wings), rolls then a futures hedge", cadence: "Positional, 4 checks a day",
+    backtestNote: "a backtest on NSE end-of-day prices (Jul 2024 – Dec 2026, 1000-point wings, one lot of 65) with ₹40 an order, STT and 0.5 point slippage; one decision a day at the close, so the hard stop is only checked then",
+    summary: "Sells the monthly NIFTY ATM straddle with wings 1000 points away. On a 500-point move or 0.30 delta it rolls the untested leg to ATM twice, then adds a futures hedge. Time exit 7 days before expiry; hard stop ₹40,000.",
+    description: "It buys a call and a put 1000 points away, then sells the at-the-money call and put of the first monthly expiry at least 30 days away. The wings stay put; only the sold options roll. At 9:20, 10:00, 12:30 and 3:00 pm it checks whether the NIFTY future has moved 500 points from its reference, or the net delta has reached 0.30. The first two times, it closes the untested leg and sells it again at the new at-the-money strike. After that, or when a roll would invert the strikes by more than 1,000 points, it adds one lot of the future in the trend's direction. A hedge is closed if the future comes back 300 points against it. A trigger after two hedges closes everything.",
+    builtFor: { title: "Quiet months and slow trends", points: ["NIFTY stays within a few hundred points", "A steady trend that the rolls and the hedge can follow", "Falling volatility after entry"] },
+    struggles: { title: "Gaps and whipsaws", points: ["A gap open past the hard stop", "A trend that reverses right after the hedge goes on", "A jump in volatility"] },
+    risks: [
+      "Backtest Jul 2024 – Dec 2026 with wings: +₹3,52,853 on ₹5 lakh over 28 positions, worst drop ₹37,128. Three trend months made ₹2.6 lakh of it; normal months earn less than without wings.",
+      "The delta trigger matters: without wings and with the 500-point trigger alone, the backtest made only +₹39,142 and hit the hard stop 6 times.",
+      "A gap open can still pass the ₹40,000 hard stop; the wings cap how far (7 Apr 2025: −₹18,963 with wings, −₹44,142 without).",
+      "One lot of the future hedges more delta than the straddle has. While a hedge is open, no other rule acts except the hedge stop, the time exit and the hard stop.",
+    ],
+    steps: [
+      "Entry at a decision time when nothing is open, but not on a day a position was closed: BUY a call and a put 1000 points away, then SELL the ATM call and put of the first monthly expiry 30+ days away, 1 lot each.",
+      "Decision times 9:20, 10:00, 12:30 and 3:00 pm. Trigger: the future moved 500 points from the reference, or the net delta is 0.30 or more.",
+      "The first 2 triggers roll the untested leg to the new ATM (rally: the put up; fall: the call down).",
+      "No roll when the rolls are used up or the strikes would invert by more than 1,000 points. A long (rally) or short (fall) future is added instead.",
+      "The hedge is closed if the future moves 300 points against it. At most 2 hedges; a trigger after that closes everything.",
+      "Everything is closed 7 days before expiry, or when the position's P&L reaches −₹40,000 (checked every few seconds).",
     ],
   },
   "gann-buying": {

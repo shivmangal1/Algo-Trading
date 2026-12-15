@@ -61,6 +61,10 @@ function nextStep(id: BotId, data: BotData | undefined): string {
     return state?.legs.length ? `Holding a ${state.side === "BULL" ? "bull put" : "bear call"} spread · target ${marketNumber(state.target)} / stop ${marketNumber(state.stop)} on its value`
       : `Next trend check ${dayLabel(nextMonday(), true)} 3:15 pm`;
   }
+  if (id === "straddle-trend") {
+    if (!state?.legs.length) return "Opens the next iron fly at the next decision time (9:20, 10:00, 12:30, 3:00 pm)";
+    return `Holding the ${dayLabel(parseIst(state.expiry || ""))} iron fly · rolls ${state.rolls || 0}/2 · hedges ${state.hedges_used || 0}/2 · next check at the next decision time`;
+  }
   if (id === "delta-calendar") {
     if (!state?.legs.length) return "Opens the next calendar as soon as it runs in market hours";
     return state.kept ? `Holding only the far sold ${state.kept === "CE" ? "call" : "put"} until ${dayLabel(parseIst(state.far_expiry || ""))}`
@@ -278,6 +282,30 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
               ))}
             </div>
             {signal.credit_checks.length ? <ul>{signal.credit_checks.map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}</ul> : null}
+          </div>
+        </>
+      );
+    }
+  } else if (id === "straddle-trend") {
+    const legs = state?.legs || [];
+    const check = state?.last_check;
+    if (legs.length) {
+      const open = (state?.position_pnl || 0) + legs.reduce((sum, leg) => sum + legPnl(leg), 0);
+      const strike = (role: string) => legs.find(leg => leg.role === role)?.strike;
+      const hedge = legs.find(leg => leg.role === "HEDGE");
+      headline = <>Holding the <b>{dayLabel(parseIst(state?.expiry || ""))}</b> iron fly: sold call <b>{strike("SHORT_CE")}</b>, put <b>{strike("SHORT_PE")}</b>{strike("WING_CE") ? <>, wings {strike("WING_PE")} / {strike("WING_CE")}</> : null}. Position P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>.</>;
+      body = <>Rolls used {state?.rolls || 0}/2, hedges {state?.hedges_used || 0}/2{hedge ? <>; {hedge.side > 0 ? "long" : "short"} hedge from {marketNumber(state?.hedge_entry)}, stopped 300 points against it</> : null}. Reference {marketNumber(state?.ref_price)}: a 500-point move from it is a trigger. Hard stop −₹40,000; time exit 7 days before expiry.</>;
+    } else {
+      headline = <>No position. It opens the next iron fly at the next decision time.</>;
+      body = <>Wings 1000 points away, then the ATM call and put of the first monthly NIFTY expiry at least 30 days away.</>;
+    }
+    if (check) {
+      meter = (
+        <>
+          {meter}
+          <div className="ni-checks">
+            <small className="muted">Last check {timeLabel(parseIst(check.time))} · future {marketNumber(check.future)} · {check.action.replace(/_/g, " ")}</small>
+            <ul>{check.checks.map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}</ul>
           </div>
         </>
       );
@@ -1392,6 +1420,7 @@ const SHAPES: Record<BotId, { good: number[]; bad: number[] }> = {
   "blaze-butterfly": { good: [55, 53, 54, 51, 52, 49, 50, 47, 48, 46, 47, 45, 46], bad: [50, 52, 49, 56, 62, 70, 78, 84, 88, 80, 72, 64, 22] },
   "delta-calendar": { good: [50, 53, 49, 52, 47, 50, 46, 51, 48, 52, 49, 50, 48], bad: [52, 50, 54, 48, 40, 34, 28, 30, 24, 20, 16, 18, 12] },
   om: { good: [22, 26, 25, 31, 34, 33, 40, 44, 43, 50, 55, 54, 62], bad: [60, 52, 45, 38, 30, 26, 34, 48, 62, 70, 58, 46, 52] },
+  "straddle-trend": { good: [50, 52, 49, 51, 48, 50, 47, 49, 46, 48, 45, 47, 44], bad: [50, 46, 52, 40, 54, 36, 30, 46, 28, 44, 22, 40, 30] },
   "gann-buying": { good: [34, 30, 28, 33, 32, 38, 44, 50, 56, 61, 66, 70, 74], bad: [44, 40, 47, 42, 48, 41, 47, 42, 49, 43, 48, 42, 46] },
 };
 
