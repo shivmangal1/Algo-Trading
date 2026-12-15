@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { EquityChart, type EquityPoint } from "../components/EquityChart";
+import { GapRisk } from "../components/GapRisk";
 import { IconChevronLeft, IconLink, IconRefresh } from "../components/icons";
 import { MonthGrid } from "../components/MonthGrid";
 import { RecordChart } from "../components/RecordChart";
-import { Alert, Overlay, Spinner } from "../components/ui";
-import { api } from "../lib/api";
+import { Alert, Overlay, Segmented, Spinner } from "../components/ui";
+import { api, postJson } from "../lib/api";
 import { marketNumber, marketSession, money, pnlTone, signedMoney } from "../lib/format";
 import {
   BOTS, MANUAL_BOTS, account, ago, botStatus, isAlphaBot, dayLabel, isStockRow, legPnl, lots, monthLabel, nextMonday, nextRollover, nextSession, parseIst, prettySymbol, riskLevel,
-  rupees, signedPercent, signedRupees, timeLabel, tradeEvents,
-  type BotData, type BotId, type BotRecord, type Leg, type Status,
+  priceAge, rupees, signedPercent, signedRupees, timeLabel, tradeEvents,
+  type BotData, type BotId, type BotRecord, type Leg, type Live, type Status,
 } from "../lib/paperbot";
 import { useStore } from "../state/store";
 
@@ -113,7 +114,7 @@ function Readiness({ all }: { all: Partial<Record<BotId, BotData>> }) {
         <div><strong>{session.label}</strong><small>NSE trades 9:15 am – 3:30 pm on weekdays.</small></div>
       </div>
       <div className="pb-ready-item">
-        <span className={`dot ${!supported ? "" : scheduled === IDS.length ? "good" : "bad"}`} />
+        <span className={`dot ${!supported ? "" : scheduled === auto.length ? "good" : "bad"}`} />
         <div>
           <strong>{!supported ? "Auto-start: Windows only" : `Auto-start ${scheduled}/${auto.length} bots`}</strong>
           <small>Each bot starts itself at 9:00 on weekdays. Keep this PC switched on.</small>
@@ -440,7 +441,13 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
 
 // ---------------------------------------------------------------- positions, history, rules
 
-function Positions({ legs }: { legs: Leg[] }) {
+/** "live prices every minute", or a red warning when the bot has stopped updating them. */
+function PriceNote({ live, prefix = "" }: { live: Live | null | undefined; prefix?: string }) {
+  const age = priceAge(live);
+  return <span className={age.stale ? "negative" : undefined} title={age.stale ? "These prices are not current" : undefined}>{prefix}{age.stale ? `⚠ ${age.text}` : age.text}</span>;
+}
+
+function Positions({ legs, live }: { legs: Leg[]; live?: Live | null }) {
   const groups: [string, Leg[]][] = [
     ["Stocks", legs.filter(leg => leg.kind === "EQ")],
     ["Futures", legs.filter(leg => leg.kind === "FUT")],
@@ -449,7 +456,7 @@ function Positions({ legs }: { legs: Leg[] }) {
   const stocks = legs.length > 0 && legs.every(leg => leg.kind === "EQ");
   return (
     <section className="card" aria-label="Open positions">
-      <div className="card-head"><div><h2>Open positions</h2><p>{legs.length ? `${legs.length} ${stocks ? "stocks" : "legs"} · live prices every minute` : "Nothing open"}</p></div></div>
+      <div className="card-head"><div><h2>Open positions</h2><p>{legs.length ? <PriceNote live={live} prefix={`${legs.length} ${stocks ? "stocks" : "legs"} · `} /> : "Nothing open"}</p></div></div>
       {legs.length ? (
         <div className="table-wrap">
           <table className="data pb-table">
@@ -593,7 +600,7 @@ function FnoBar({ id, data }: { id: BotId; data: BotData }) {
     <div className="fno-bar">
       <div><span>P&amp;L (FUT/OPT : Open Positions)</span><b className={`num ${pnlTone(total)}`}>{signedMoney(total)}</b></div>
       <div><span>Day's Gain/Loss</span><b className={`num ${pnlTone(dayGain)}`}>{dayGain == null ? "—" : signedMoney(dayGain)}</b></div>
-      <small className="muted">{legs.length ? `${legs.length} legs · live prices every minute` : "Nothing open"}{data.live?.time ? ` · ${timeLabel(parseIst(data.live.time))}` : ""}</small>
+      <small className="muted">{legs.length ? <PriceNote live={data.live} prefix={`${legs.length} legs · `} /> : "Nothing open"}</small>
     </div>
   );
 }
@@ -879,7 +886,7 @@ function StockPositions({ id, data }: { id: BotId; data: BotData }) {
       <div className="ap-title">
         <span className="ap-live" aria-hidden="true"><span /></span>
         <h2>Active Positions</h2>
-        <small className="muted">{legs.length ? `${legs.length} of ${data.state?.slots || 10} slots · live prices every minute` : "Nothing open"}</small>
+        <small className="muted">{legs.length ? <PriceNote live={data.live} prefix={`${legs.length} of ${data.state?.slots || 10} slots · `} /> : "Nothing open"}</small>
       </div>
       <StockGroup id={id} data={data} />
     </section>
@@ -896,7 +903,7 @@ function AllStockPositions({ all }: { all: Partial<Record<BotId, BotData>> }) {
       <div className="ap-title">
         <span className="ap-live" aria-hidden="true"><span /></span>
         <h2>Active Positions</h2>
-        <small className="muted">{held ? `${held} stocks · live prices every minute` : "Nothing open"}</small>
+        <small className="muted">{held ? `${held} stocks` : "Nothing open"}</small>
       </div>
       {bots.map(id => <StockGroup key={id} id={id} data={all[id]!} link />)}
     </section>
@@ -911,6 +918,8 @@ function StockGroup({ id, data, link = false }: { id: BotId; data: BotData; link
   const total = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
   const dayPnl = (leg: Leg) => (leg.opened.slice(0, 10) === today || !leg.prev_close ? leg.last - leg.entry : leg.last - leg.prev_close) * leg.qty;
   const todayTotal = legs.reduce((sum, leg) => sum + dayPnl(leg), 0);
+  const stale = priceAge(data.live).stale;
+  const priced = parseIst(data.live?.time);
   // Trade id = the BUY's row number in the bot's ledger (trades.csv), so it matches the Activity list.
   const tradeId = (leg: Leg) => {
     let found = -1;
@@ -923,10 +932,10 @@ function StockGroup({ id, data, link = false }: { id: BotId; data: BotData; link
         <span className="ap-mark" aria-hidden="true">{BOTS[id].mark}</span>
         <div className="ap-name">
           <strong>{link ? <a href={`#/paperbot/${id}/live`}>{BOTS[id].name}</a> : BOTS[id].name}</strong>
-          <small>Order type: <span className="badge accent">Market</span><span>Product: Delivery (CNC)</span><span>Paper trading</span><span>{legs.length}/{state?.slots || 10} slots</span></small>
+          <small>Order type: <span className="badge accent">Market</span><span>Product: Delivery (CNC)</span><span>Paper trading</span><span>{legs.length}/{state?.slots || 10} slots</span>{legs.length && stale ? <PriceNote live={data.live} /> : null}</small>
         </div>
         <div className="ap-sum"><small>Capital invested</small><b className="num">{money(invested)}</b></div>
-        <div className="ap-sum"><small>Today's P&amp;L</small><b className={`num ${pnlTone(todayTotal)}`}>{signedMoney(todayTotal)}</b></div>
+        <div className="ap-sum"><small>{stale && priced ? `Day P&L on ${dayLabel(priced)}` : "Today's P&L"}</small><b className={`num ${pnlTone(todayTotal)}`}>{signedMoney(todayTotal)}</b></div>
       </header>
       {legs.length ? (
         <div className="table-wrap">
@@ -1098,9 +1107,35 @@ function LiveLog({ data }: { data: BotData }) {
   );
 }
 
+/** Creates a bot's missing 9:00 weekday task in Windows Task Scheduler. */
+function CreateAutoStart({ id, onCreated }: { id: BotId; onCreated: (next: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const create = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await postJson<{ schedule: { next_run?: string } }>(`/api/paper-bot/${id}/schedule`);
+      onCreated(result.schedule?.next_run || "next weekday 9:00");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className="btn primary" disabled={busy} onClick={create}>{busy ? "Creating…" : "Create the 9:00 auto-start"}</button>
+      <Alert>{error}</Alert>
+    </>
+  );
+}
+
 function Rules({ id, data }: { id: BotId; data: BotData }) {
   const bot = BOTS[id];
   const schedule = data.schedule;
+  const [created, setCreated] = useState("");
+  const missing = schedule?.supported && schedule.exists === false && !MANUAL_BOTS.includes(id) && !created;
   return (
     <section className="card" aria-label="How this bot trades">
       <div className="card-head"><div><h2>How this bot trades</h2><p>Virtual money, live {bot.market} prices. Fills at the real bid/ask, charges included.</p></div></div>
@@ -1109,7 +1144,9 @@ function Rules({ id, data }: { id: BotId; data: BotData }) {
         <details className="pb-tech">
           <summary>Technical details</summary>
           <dl>
-            <dt>Auto-start</dt><dd>{schedule?.supported ? (schedule.enabled ? `On · next run ${schedule.next_run || "—"} · last run ${schedule.last_run || "—"}` : "Off") : "Not available on this system"}</dd>
+            <dt>Auto-start</dt><dd>{created ? `Created · next run ${created}`
+              : missing ? <>Missing: the bot will not start by itself. <CreateAutoStart id={id} onCreated={setCreated} /></>
+              : schedule?.supported ? (schedule.enabled ? `On · next run ${schedule.next_run || "—"} · last run ${schedule.last_run || "—"}` : "Off (disabled in Task Scheduler)") : "Not available on this system"}</dd>
             <dt>Files</dt><dd>paper_trading/{bot.folder}/</dd>
             <dt>Last saved</dt><dd>{data.state?.saved_at ? `${timeLabel(parseIst(data.state.saved_at))} (${ago(parseIst(data.state.saved_at))})` : "—"}</dd>
           </dl>
@@ -1142,12 +1179,13 @@ function useBotRoute() {
 
 // ---------------------------------------------------------------- catalog
 
-function Tags({ id, record, data }: { id: BotId; record?: BotRecord; data?: BotData }) {
+function Tags({ id, record, data, family = false }: { id: BotId; record?: BotRecord; data?: BotData; family?: boolean }) {
   const bot = BOTS[id];
   const risk = riskLevel(record?.max_drawdown.pct);
-  const status = data ? botStatus(data) : null;
+  const status = data && !family ? botStatus(data) : null;
   return (
     <div className="bc-tags">
+      {family ? <span className="bc-tag fam">{FAMILIES[FAMILY[id]].label}</span> : null}
       {bot.instruments.map(name => <span key={name} className="bc-tag outline">{name}</span>)}
       <span className="bc-tag">{bot.direction}</span>
       <span className="bc-tag">{bot.cadence}</span>
@@ -1257,37 +1295,83 @@ function LaunchWindow({ id, record, broker, onBroker, onClose }: {
   );
 }
 
+/** Strategy families: one categorical hue each (validated palette slots 1, 2, 7, 3), always shown with their name. */
+type Family = "options" | "futures" | "intraday" | "stocks";
+const FAMILIES: Record<Family, { label: string; filter: string }> = {
+  options: { label: "NIFTY options", filter: "Options" },
+  futures: { label: "Futures", filter: "Futures" },
+  intraday: { label: "Intraday", filter: "Intraday" },
+  stocks: { label: "Stocks", filter: "Stocks" },
+};
+const FAMILY: Record<BotId, Family> = {
+  trishul: "futures", "future-rollover": "futures", "alpha-green": "stocks", "alpha-green-1m": "stocks",
+  "nifty-intraday": "intraday", "gann-buying": "intraday",
+  "blaze-butterfly": "options", om: "options", "delta-calendar": "options", "straddle-trend": "options",
+};
+
+/** The paper account's daily equity as a small line: one series, so no legend; the value beside it carries the number. */
+function Sparkline({ data, capital }: { data?: BotData; capital: number }) {
+  const points = (data?.daily || []).map(row => ({ day: row.date.slice(0, 10), value: Number(row.equity) })).filter(p => Number.isFinite(p.value));
+  if (points.length < 2) return <div className="bc-spark empty">The equity line starts after two paper days</div>;
+  const values = points.map(p => p.value);
+  const low = Math.min(...values, capital), high = Math.max(...values, capital);
+  const span = high - low || 1;
+  const x = (i: number) => (i / (points.length - 1)) * 100;
+  const y = (v: number) => 30 - ((v - low) / span) * 28;
+  const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(2)},${y(p.value).toFixed(2)}`).join(" ");
+  const first = points[0], last = points[points.length - 1];
+  const summary = `Paper equity ${money(first.value)} on ${dayLabel(parseIst(first.day))} to ${money(last.value)} on ${dayLabel(parseIst(last.day))}`;
+  return (
+    <svg className="bc-spark" viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label={summary}>
+      <title>{summary}</title>
+      <line className="base" x1="0" x2="100" y1={y(capital)} y2={y(capital)} vectorEffect="non-scaling-stroke" />
+      <path d={`${line} L100,32 L0,32 Z`} className="area" />
+      <path d={line} className="line" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
 function BotCard({ id, data, record }: { id: BotId; data?: BotData; record?: BotRecord }) {
   const bot = BOTS[id];
   const acct = account(id, data);
   const year = record?.trailing["1y"];
+  const status = data ? botStatus(data) : null;
   return (
-    <article className="card bc">
+    <article className={`card bc fam-${FAMILY[id]}`}>
       <div className="bc-in">
-      <header className="bc-head">
-        <span className="bc-mark" aria-hidden="true">{bot.mark}</span>
-        <div className="bc-title"><h2>{bot.name}</h2><small>{bot.kind}</small></div>
-        <div className="bc-capital"><small>Paper capital</small><b className="num">{rupees(bot.capital)}</b></div>
-      </header>
-      <Tags id={id} record={record} data={data} />
-      <p className="bc-summary">{bot.summary}</p>
-      <dl className="bc-stats">
-        <div><dt>Win rate</dt><dd className="num">{record?.periods.win_rate != null ? `${record.periods.win_rate.toFixed(1)}%` : "—"}</dd></div>
-        <div><dt>1-year return</dt><dd className={`num ${pnlTone(year)}`}>{signedPercent(year)}</dd></div>
-        <div><dt>Max drawdown</dt><dd className="num">{record ? `${Math.abs(record.max_drawdown.pct).toFixed(1)}%` : "—"}</dd></div>
-      </dl>
-      <p className="bc-source">{record?.available ? `Backtest ${monthLabel(record.backtest.start)} – ${monthLabel(record.backtest.end)}, after charges` : record ? "No backtest yet" : <Spinner />}</p>
-      <div className="bc-account">
-        <span>Paper account</span>
-        <b className="num">{money(acct.equity)}</b>
-        <span className={`pb-chip ${pnlTone(acct.change)}`}>{percent(acct.returnPct)}</span>
-        <small>{nextStep(id, data)}</small>
-      </div>
-      <div className="bc-actions">
-        <a className="btn primary" href={`#/paperbot/${id}`}>View details</a>
-        <a className="btn" href={`#/paperbot/${id}/live`}>Live position</a>
-      </div>
-      <DeployDock id={id} record={record} />
+        <header className="bc-head">
+          <span className="bc-mark" aria-hidden="true">{bot.mark}</span>
+          <div className="bc-title">
+            <h2><a href={`#/paperbot/${id}`}>{bot.name}</a></h2>
+            <small>{bot.kind}</small>
+          </div>
+          {status ? <span title={status.detail}><StatusPill status={status} /></span> : null}
+        </header>
+        <Tags id={id} record={record} data={data} family />
+        <p className="bc-summary">{bot.summary}</p>
+        <div className="bc-hero">
+          <div className="bc-hero-top">
+            <div>
+              <small>Paper account · {rupees(bot.capital)} virtual</small>
+              <b className="num">{money(acct.equity)}</b>
+            </div>
+            <span className={`pb-chip ${pnlTone(acct.change)}`}>{percent(acct.returnPct)}</span>
+          </div>
+          <Sparkline data={data} capital={acct.capital} />
+          <small className="bc-next">{nextStep(id, data)}</small>
+        </div>
+        <div className="bc-back">
+          <small>{record?.available ? `Backtest ${monthLabel(record.backtest.start)} – ${monthLabel(record.backtest.end)}, after charges` : record ? "No backtest yet" : <Spinner />}</small>
+          <dl>
+            <div><dt>Win rate</dt><dd className="num">{record?.periods.win_rate != null ? `${record.periods.win_rate.toFixed(1)}%` : "—"}</dd></div>
+            <div><dt>1-year return</dt><dd className={`num ${pnlTone(year)}`}>{signedPercent(year)}</dd></div>
+            <div><dt>Max drawdown</dt><dd className="num">{record?.available ? `${Math.abs(record.max_drawdown.pct).toFixed(1)}%` : "—"}</dd></div>
+          </dl>
+        </div>
+        <div className="bc-actions">
+          <a className="btn primary" href={`#/paperbot/${id}`}>Open</a>
+          <a className="btn" href={`#/paperbot/${id}/live`}>Live position</a>
+        </div>
       </div>
     </article>
   );
@@ -1310,7 +1394,7 @@ function Profile({ id, data, record }: { id: BotId; data?: BotData; record?: Bot
   const periods = record?.periods;
   const ratio = periods?.avg_win && periods.avg_loss ? periods.avg_win / Math.abs(periods.avg_loss) : null;
   return (
-    <section className="card bd-head" aria-label={`${bot.name} profile`}>
+    <section className={`card bd-head fam-${FAMILY[id]}`} aria-label={`${bot.name} profile`}>
       <div className="bd-top">
         <span className="bc-mark lg" aria-hidden="true">{bot.mark}</span>
         <div className="bd-title">
@@ -1497,9 +1581,11 @@ export function PaperBotPage() {
   const [records, setRecords] = useState<Partial<Record<BotId, BotRecord>>>({});
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [refreshes, setRefreshes] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setRefreshes(count => count + 1);
     try {
       const results = await Promise.all(IDS.map(id => api<BotData>(`/api/paper-bot/${id}`, { cache: "no-store" })));
       setAll(Object.fromEntries(IDS.map((id, index) => [id, results[index]])));
@@ -1524,6 +1610,14 @@ export function PaperBotPage() {
     });
     return () => { cancelled = true; };
   }, []);
+
+  const [filter, setFilter] = useState<"all" | Family | "attention">("all");
+  const attention = (id: BotId) => { const s = all[id] ? botStatus(all[id]!) : null; return s?.tone === "bad" || s?.tone === "warn"; };
+  const inFilter = (id: BotId, value: typeof filter) => value === "all" || (value === "attention" ? attention(id) : FAMILY[id] === value);
+  const filters = ([["all", "All"], ...(Object.keys(FAMILIES) as Family[]).map(key => [key, FAMILIES[key].filter]), ["attention", "Needs attention"]] as [typeof filter, string][])
+    .map(([value, label]) => [value, label, IDS.filter(id => inFilter(id, value)).length] as const)
+    .filter(([value, , count]) => count > 0 || value === "attention");
+  const shown = IDS.filter(id => inFilter(id, filter));
 
   const totals = IDS.filter(id => id !== "alpha-green-1m").reduce((sum, id) => {   // the test account is not real capital
     const value = account(id, all[id]);
@@ -1570,7 +1664,7 @@ export function PaperBotPage() {
             {isAlphaBot(selected) ? <StockPositions id={selected} data={data} />
               : selected === "trishul" ? <><FnoPositions data={data} /><StopRecord data={data} /></>
               : selected === "future-rollover" ? <><RolloverPositions data={data} /><RolloverRecord data={data} /></>
-              : <Positions legs={data.state?.legs || []} />}
+              : <Positions legs={data.state?.legs || []} live={data.live} />}
             <LiveLog data={data} />
             <Activity data={data} />
           </div>
@@ -1601,8 +1695,17 @@ export function PaperBotPage() {
 
       <Readiness all={all} />
 
+      <GapRisk refresh={refreshes} />
+
+      <div className="bc-filter">
+        <Segmented label="Show bots" value={filter} onChange={setFilter} options={filters.map(([value, label, count]) => ({
+          value, label: <>{label} <span className="bc-count">{count}</span></>,
+        }))} />
+      </div>
+
       <div className="bc-grid">
-        {IDS.map(id => <BotCard key={id} id={id} data={all[id]} record={records[id]} />)}
+        {shown.map(id => <BotCard key={id} id={id} data={all[id]} record={records[id]} />)}
+        {!shown.length ? <section className="card"><div className="empty"><span>No bot needs attention right now.</span></div></section> : null}
       </div>
 
       <AllStockPositions all={all} />

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Sidebar } from "./components/Sidebar";
+import { RestartBanner } from "./components/RestartBanner";
 import { Topbar } from "./components/Topbar";
 import { BookDetails } from "./dialogs/BookDetails";
 import { BrokerDialog } from "./dialogs/BrokerDialog";
@@ -65,6 +66,7 @@ export function App() {
       <div className="main">
         <Topbar />
         <main className="content" id="main">
+          <RestartBanner />
           {route === "overview" && <OverviewPage />}
           {route === "strategies" && <StrategiesPage />}
           {route === "console" && <ConsolePage />}

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import csv
-import fcntl
 import json
 import os
 import queue
 import threading
 import time
+from contextlib import contextmanager
 from math import ceil, isfinite
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time as dt_time, timedelta
@@ -853,6 +853,30 @@ def _position_fully_exited_in_ledger(position: Position) -> bool:
     return all(latest_events.get(trade_id) == "EXIT" for trade_id in expected_trade_ids)
 
 
+@contextmanager
+def _file_lock(handle):
+    """Exclusive lock on an open file while rows are appended: fcntl on Linux, msvcrt on Windows (no fcntl there)."""
+    try:
+        import fcntl
+    except ImportError:
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)      # byte 0; retries for up to 10 s
+        try:
+            yield
+        finally:
+            handle.flush()
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        return
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    try:
+        yield
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def _write_trade_rows(
     position: Position,
     config: Config,
@@ -863,47 +887,43 @@ def _write_trade_rows(
     path = _trade_csv_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.now().isoformat()
-    with path.open("a+", newline="", encoding="utf-8") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            handle.seek(0, os.SEEK_END)
-            writer = csv.DictWriter(handle, fieldnames=TRADE_COLUMNS, extrasaction="ignore")
-            if handle.tell() == 0:
-                writer.writeheader()
-            for leg in position.legs if legs is None else legs:
-                writer.writerow({
-                    "logged_at": now,
-                    "trade_date": date.today().isoformat(),
-                    "event": event,
-                    "trade_id": f"{position.trade_id}-{leg.role}",
-                    "strategy_key": config.strategy_key,
-                    "execution_broker": "zerodha",
-                    "underlying": config.underlying,
-                    "timeframe": _timeframe_label(config.timeframe_minutes),
-                    "side": position.direction,
-                    "transaction_type": leg.transaction_type,
-                    "option_type": leg.instrument_type,
-                    "option_symbol": leg.symbol,
-                    "option_exchange": leg.exchange,
-                    "strike": leg.strike,
-                    "quantity": leg.lots,
-                    "product": leg.product,
-                    "entry_time": position.opened_at,
-                    "entry_price": position.future_entry,
-                    "entry_option_ltp": leg.entry_fill,
-                    "stoploss": position.stop_price,
-                    "exit_time": now if event == "EXIT" else "",
-                    "exit_price": leg.exit_fill if event == "EXIT" else "",
-                    "exit_option_ltp": leg.exit_fill if event == "EXIT" else "",
-                    "exit_reason": reason,
-                    "entry_order_id": leg.entry_order_id,
-                    "exit_order_id": leg.exit_order_id,
-                    "paper_mode": config.paper_mode,
-                    "order_payload": json.dumps(_order_payload(leg, exit_order=event == "EXIT")),
-                })
-            handle.flush()
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    with path.open("a+", newline="", encoding="utf-8") as handle, _file_lock(handle):
+        handle.seek(0, os.SEEK_END)
+        writer = csv.DictWriter(handle, fieldnames=TRADE_COLUMNS, extrasaction="ignore")
+        if handle.tell() == 0:
+            writer.writeheader()
+        for leg in position.legs if legs is None else legs:
+            writer.writerow({
+                "logged_at": now,
+                "trade_date": date.today().isoformat(),
+                "event": event,
+                "trade_id": f"{position.trade_id}-{leg.role}",
+                "strategy_key": config.strategy_key,
+                "execution_broker": "zerodha",
+                "underlying": config.underlying,
+                "timeframe": _timeframe_label(config.timeframe_minutes),
+                "side": position.direction,
+                "transaction_type": leg.transaction_type,
+                "option_type": leg.instrument_type,
+                "option_symbol": leg.symbol,
+                "option_exchange": leg.exchange,
+                "strike": leg.strike,
+                "quantity": leg.lots,
+                "product": leg.product,
+                "entry_time": position.opened_at,
+                "entry_price": position.future_entry,
+                "entry_option_ltp": leg.entry_fill,
+                "stoploss": position.stop_price,
+                "exit_time": now if event == "EXIT" else "",
+                "exit_price": leg.exit_fill if event == "EXIT" else "",
+                "exit_option_ltp": leg.exit_fill if event == "EXIT" else "",
+                "exit_reason": reason,
+                "entry_order_id": leg.entry_order_id,
+                "exit_order_id": leg.exit_order_id,
+                "paper_mode": config.paper_mode,
+                "order_payload": json.dumps(_order_payload(leg, exit_order=event == "EXIT")),
+            })
+        handle.flush()
 
 
 def _save_state(

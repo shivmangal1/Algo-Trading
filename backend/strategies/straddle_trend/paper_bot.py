@@ -278,7 +278,7 @@ class StraddleTrendBot(ButterflyBot):
         kind = row["instrument_type"]
         leg = Leg(role, row["tradingsymbol"], kind, float(row["strike"]) if kind != "FUT" else None, row["expiry"],
                   side, qty, price, self.stamp(), price)
-        cost = charges(price, qty, action, kind)
+        cost = charges(price, qty, action, kind, self.now().date())
         state.costs += cost
         state.realized -= cost
         state.position_pnl -= cost
@@ -294,7 +294,7 @@ class StraddleTrendBot(ButterflyBot):
         action = "SELL" if leg.side > 0 else "BUY"
         price = fill_price(quote, action) or leg.last
         pnl = (price - leg.entry) * leg.side * leg.qty
-        cost = charges(price, leg.qty, action, leg.kind)
+        cost = charges(price, leg.qty, action, leg.kind, self.now().date())
         state.costs += cost
         state.realized += pnl - cost
         state.position_pnl += pnl - cost

@@ -39,7 +39,7 @@ export interface BotState {
   last_check?: { time: string; future: number; action: string; move?: number; delta?: number; mtm?: number; checks: [string, boolean][] };
 }
 export interface Live { time: string; spot: number; unrealized: number; equity: number; near_future?: number; far_future?: number; cash?: number; positions?: number }
-export interface Schedule { supported: boolean; enabled: boolean; status?: string; next_run?: string; last_run?: string; last_result?: string }
+export interface Schedule { supported: boolean; enabled: boolean; exists?: boolean; status?: string; next_run?: string; last_run?: string; last_result?: string }
 export type Row = Record<string, string>;
 /** ALPHA green's last 3:20 pm decision. */
 export interface Signals {
@@ -241,13 +241,13 @@ export const BOTS: Record<BotId, BotProfile> = {
   "straddle-trend": {
     name: "Straddle Trend (NIFTY)", short: "Straddle Trend", style: "Monthly · iron fly, trend adjusted", capital: 500000, folder: "straddle_trend",
     mark: "ST", instruments: ["NIFTY"], market: "NIFTY", direction: "Neutral", kind: "Iron fly (1000-pt wings), rolls then a futures hedge", cadence: "Positional, 4 checks a day",
-    backtestNote: "a backtest on NSE end-of-day prices (Jul 2024 – Dec 2026, 1000-point wings, one lot of 65) with ₹40 an order, STT and 0.5 point slippage; one decision a day at the close, so the hard stop is only checked then",
+    backtestNote: "a backtest on NSE end-of-day prices (Jul 2024 – Dec 2026, 1000-point wings, one lot of 65) with full NSE charges (brokerage, STT, exchange, stamp duty, GST) and 0.5 point slippage; one decision a day at the close, so the hard stop is only checked then",
     summary: "Sells the monthly NIFTY ATM straddle with wings 1000 points away. On a 500-point move or 0.30 delta it rolls the untested leg to ATM twice, then adds a futures hedge. Time exit 7 days before expiry; hard stop ₹40,000.",
     description: "It buys a call and a put 1000 points away, then sells the at-the-money call and put of the first monthly expiry at least 30 days away. The wings stay put; only the sold options roll. At 9:20, 10:00, 12:30 and 3:00 pm it checks whether the NIFTY future has moved 500 points from its reference, or the net delta has reached 0.30. The first two times, it closes the untested leg and sells it again at the new at-the-money strike. After that, or when a roll would invert the strikes by more than 1,000 points, it adds one lot of the future in the trend's direction. A hedge is closed if the future comes back 300 points against it. A trigger after two hedges closes everything.",
     builtFor: { title: "Quiet months and slow trends", points: ["NIFTY stays within a few hundred points", "A steady trend that the rolls and the hedge can follow", "Falling volatility after entry"] },
     struggles: { title: "Gaps and whipsaws", points: ["A gap open past the hard stop", "A trend that reverses right after the hedge goes on", "A jump in volatility"] },
     risks: [
-      "Backtest Jul 2024 – Dec 2026 with wings: +₹3,52,853 on ₹5 lakh over 28 positions, worst drop ₹37,128. Three trend months made ₹2.6 lakh of it; normal months earn less than without wings.",
+      "Backtest Jul 2024 – Dec 2026 with wings: +₹3,51,762 on ₹5 lakh over 28 positions, worst drop ₹37,128. Three trend months made ₹2.6 lakh of it; normal months earn less than without wings.",
       "The delta trigger matters: without wings and with the 500-point trigger alone, the backtest made only +₹39,142 and hit the hard stop 6 times.",
       "A gap open can still pass the ₹40,000 hard stop; the wings cap how far (7 Apr 2025: −₹18,963 with wings, −₹44,142 without).",
       "One lot of the future hedges more delta than the straddle has. While a hedge is open, no other rule acts except the hedge stop, the time exit and the hard stop.",
@@ -342,6 +342,33 @@ export function timeLabel(date: Date | null): string {
   return date.toLocaleString("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
+/** The most recent weekday 3:20 pm IST at or before `now`: by then a running bot has marked that day's prices. */
+export function lastSessionClose(now = new Date()): Date {
+  const day = now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  let close = new Date(`${day}T15:20:00+05:30`);
+  const weekday = (date: Date) => new Date(date.getTime() + 5.5 * 3600_000).getUTCDay();
+  while (close > now || weekday(close) === 0 || weekday(close) === 6) close = new Date(close.getTime() - 86_400_000);
+  return close;
+}
+
+export interface PriceAge { stale: boolean; text: string }
+
+/** How fresh a bot's position prices are. Stale = the bot stopped marking them: during market hours more than
+ *  5 minutes old, outside them older than the last session's 3:20 pm. Holidays are not known here, so a stale note
+ *  after one says the bot may simply have had no session. */
+export function priceAge(live: Live | null | undefined, now = new Date()): PriceAge {
+  const at = parseIst(live?.time);
+  if (!at) return { stale: true, text: "No prices yet: the bot has not run" };
+  if (marketSession(now).open) {
+    return now.getTime() - at.getTime() <= 5 * 60_000
+      ? { stale: false, text: `live prices every minute · updated ${ago(at, now)}` }
+      : { stale: true, text: `Prices from ${timeLabel(at)}: the bot is not running` };
+  }
+  return at >= lastSessionClose(now)
+    ? { stale: false, text: `closing prices of ${dayLabel(at)}` }
+    : { stale: true, text: `Prices from ${timeLabel(at)}: the bot has not run since (unless that was a market holiday)` };
+}
+
 export function ago(date: Date | null, now = new Date()): string {
   if (!date) return "never";
   const minutes = Math.round((now.getTime() - date.getTime()) / 60000);
@@ -399,7 +426,9 @@ export function botStatus(data: BotData, now = new Date()): Status {
       detail: `Watching the market · prices updated ${ago(live, now)}${manual ? " · started by hand today (auto-start is off)" : ""}` };
   }
   if (manual) {
-    return { tone: "bad", label: "Auto-start off", detail: "The 9:00 weekday task is missing or disabled, so the bot will not run." };
+    return schedule?.exists === false
+      ? { tone: "bad", label: "Auto-start missing", detail: "There is no 9:00 weekday task for this bot, so it will not run. Create it under Technical details." }
+      : { tone: "bad", label: "Auto-start off", detail: "The 9:00 weekday task is disabled in Task Scheduler, so the bot will not run." };
   }
   if (session.open) {
     if (/Waiting for Zerodha login/.test(log.text) && minutes(log.at) <= 5) {

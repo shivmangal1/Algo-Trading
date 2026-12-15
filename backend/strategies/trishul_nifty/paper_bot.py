@@ -64,9 +64,6 @@ MARKET_OPEN = dt_time(9, 15)
 MARKET_CLOSE = dt_time(15, 30)
 POLL_SECONDS = 3.0
 LIVE_MARK_SECONDS = 60.0  # how often open legs are re-priced and saved for the dashboard
-COST_PER_ORDER = 40.0
-OPTION_STT = 0.001
-FUTURE_STT = 0.0002
 
 
 # ===================================================================== rules
@@ -135,11 +132,11 @@ def nearest_premium(priced: list[tuple[dict, float]], target: float) -> tuple[di
     return min(usable, key=lambda item: (abs(item[1] - target), float(item[0]["strike"])))
 
 
-def charges(price: float, qty: int, side: str, kind: str) -> float:
-    stt = 0.0
-    if side == "SELL":
-        stt = price * qty * (FUTURE_STT if kind == "FUT" else OPTION_STT)
-    return COST_PER_ORDER + stt
+def charges(price: float, qty: int, side: str, kind: str, day: date | None = None) -> float:
+    """Every charge on one F&O order (brokerage, STT, exchange, SEBI, stamp duty, GST): see backend/fno_charges.py."""
+    from fno_charges import fno_charges
+
+    return fno_charges(price, qty, side, kind, day)
 
 
 # ===================================================================== state

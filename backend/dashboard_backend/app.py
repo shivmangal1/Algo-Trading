@@ -3544,7 +3544,50 @@ PAPER_BOT_DIRS = {
 # Windows Task Scheduler entries that start each bot at 9:00 on weekdays.
 PAPER_BOT_TASKS = {"trishul": "Trishul Paper Bot", "future-rollover": "Future Rollover Paper Bot",
                    "alpha-green": "ALPHA Green Paper Bot", "straddle-trend": "Straddle Trend Paper Bot"}
+# The script each auto-started bot runs (from the project root), and its line in Task Scheduler.
+PAPER_BOT_SCRIPTS = {
+    "trishul": ("backend/strategies/trishul_nifty/paper_bot.py", "Trishul (NIFTY) paper trading with virtual Rs 3 lakh."),
+    "future-rollover": ("backend/strategies/future_rollover/paper_bot.py", "Future Rollover paper trading with virtual money."),
+    "alpha-green": ("backend/strategies/alpha/paper_bot.py", "ALPHA green stocks paper trading with virtual Rs 10 lakh."),
+    "straddle-trend": ("backend/strategies/straddle_trend/paper_bot.py", "Straddle Trend (NIFTY iron fly) paper trading with virtual Rs 5 lakh."),
+}
 _PAPER_BOT_SCHEDULE_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def paper_bot_task_xml(bot: str, python_dir: Path, start_day: date) -> str:
+    """Task Scheduler definition: pythonw runs the bot at 9:00 on weekdays, as the existing bot tasks do."""
+    from xml.sax.saxutils import escape
+
+    script, description = PAPER_BOT_SCRIPTS[bot]
+    root = Path(PROJECT_ROOT)
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>{escape(description)} No real orders.</Description></RegistrationInfo>
+  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType></Principal></Principals>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT8H</ExecutionTimeLimit>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <StartWhenAvailable>true</StartWhenAvailable>
+  </Settings>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>{start_day.isoformat()}T09:00:00+05:30</StartBoundary>
+      <ScheduleByWeek><WeeksInterval>1</WeeksInterval>
+        <DaysOfWeek><Monday /><Tuesday /><Wednesday /><Thursday /><Friday /></DaysOfWeek>
+      </ScheduleByWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{escape(str(python_dir / "pythonw.exe"))}</Command>
+      <Arguments>"{escape(str(root / script))}"</Arguments>
+      <WorkingDirectory>{escape(str(root))}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
 
 
 def _paper_bot_schedule(bot: str) -> dict:
@@ -3554,7 +3597,7 @@ def _paper_bot_schedule(bot: str) -> dict:
         return cached[1]
     if bot not in PAPER_BOT_TASKS:          # a bot that is only started by hand
         return {"supported": False, "enabled": False}
-    info: dict = {"supported": os.name == "nt", "enabled": False}
+    info: dict = {"supported": os.name == "nt", "enabled": False, "exists": False}
     if os.name == "nt":
         try:
             result = subprocess.run(
@@ -3569,7 +3612,7 @@ def _paper_bot_schedule(bot: str) -> dict:
                     if value and key.strip() not in fields:
                         fields[key.strip()] = value.strip()
                 info.update(
-                    enabled=fields.get("Scheduled Task State", "Enabled").lower() == "enabled",
+                    exists=True, enabled=fields.get("Scheduled Task State", "Enabled").lower() == "enabled",
                     status=fields.get("Status", ""), next_run=fields.get("Next Run Time", ""),
                     last_run=fields.get("Last Run Time", ""), last_result=fields.get("Last Result", ""),
                 )
@@ -3614,6 +3657,43 @@ def paper_bot_files(bot: str):
         "signals": read_json("signals.json"),
         "schedule": _paper_bot_schedule(bot),
     })
+
+
+@app.post("/api/paper-bot/<bot>/schedule")
+@login_required
+def paper_bot_create_schedule(bot: str):
+    """Create a bot's missing 9:00 weekday auto-start task (Windows). An existing task is left as it is."""
+    if bot not in PAPER_BOT_TASKS or bot not in PAPER_BOT_SCRIPTS:
+        return jsonify({"error": "This bot is started by hand"}), 404
+    if os.name != "nt":
+        return jsonify({"error": "Auto-start needs Windows Task Scheduler"}), 400
+    _PAPER_BOT_SCHEDULE_CACHE.pop(bot, None)
+    if _paper_bot_schedule(bot).get("exists"):
+        return jsonify({"error": "The auto-start task already exists. Enable it in Task Scheduler if it is off."}), 409
+    python_dir = Path(sys.executable).parent
+    if not (python_dir / "pythonw.exe").exists():
+        return jsonify({"error": f"pythonw.exe not found next to {sys.executable}"}), 500
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        xml_path = Path(folder) / "task.xml"
+        xml_path.write_text(paper_bot_task_xml(bot, python_dir, date.today()), encoding="utf-16")
+        result = subprocess.run(["schtasks", "/Create", "/TN", PAPER_BOT_TASKS[bot], "/XML", str(xml_path)],
+                                capture_output=True, text=True, timeout=20,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    _PAPER_BOT_SCHEDULE_CACHE.pop(bot, None)
+    if result.returncode != 0:
+        return jsonify({"error": (result.stderr or result.stdout).strip() or "schtasks failed"}), 500
+    return jsonify({"created": PAPER_BOT_TASKS[bot], "schedule": _paper_bot_schedule(bot)})
+
+
+@app.get("/api/paper-bots/risk")
+@login_required
+def paper_bots_risk():
+    """All bots' open NIFTY options and futures together: P&L if NIFTY gaps -3% .. +3%, and net delta."""
+    from dashboard_backend.paper_risk import account_risk
+
+    return jsonify(account_risk(PAPER_BOT_DIRS))
 
 
 # The backtest run that matches each bot's current rules, and how its P&L is grouped.
@@ -4380,9 +4460,23 @@ def download_trades_csv():
     return send_file(path, as_attachment=True, download_name=path.name, mimetype="text/csv")
 
 
+SERVER_STARTED = time.time()
+
+
+def code_changed_since_start(started: float = None) -> str | None:
+    """When a file the running server imported (dashboard_backend/*.py, backend/*.py) was last changed, if after the
+    server started: the server keeps running the old code until it is restarted."""
+    backend = Path(__file__).resolve().parents[1]
+    newest = max((path.stat().st_mtime for pattern in ("dashboard_backend/*.py", "*.py") for path in backend.glob(pattern)),
+                 default=0.0)
+    return datetime.fromtimestamp(newest).isoformat(timespec="seconds") if newest > (started or SERVER_STARTED) else None
+
+
 @app.get("/api/health")
 def health():
-    return jsonify({"ok": True, "time": datetime.now().isoformat(timespec="seconds")})
+    return jsonify({"ok": True, "time": datetime.now().isoformat(timespec="seconds"),
+                    "started": datetime.fromtimestamp(SERVER_STARTED).isoformat(timespec="seconds"),
+                    "code_changed": code_changed_since_start()})
 
 
 from dashboard_backend.manual_trading import register_manual_trading
@@ -4462,6 +4556,19 @@ with app.app_context():
 
 master_refresh_thread = None if os.getenv("SHIV_DISABLE_BACKGROUND_TASKS") == "1" or TENANT_CONFIG else start_daily_master_scheduler()
 manual_protection_thread = None if os.getenv("SHIV_DISABLE_BACKGROUND_TASKS") == "1" else app.extensions["manual_protection"].start()
+
+
+def _start_paper_bot_alerts():
+    """Telegram alerts for the paper bots (only when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env)."""
+    from dashboard_backend import alerts
+
+    names = {"trishul": "Trishul", "future-rollover": "Future Rollover", "alpha-green": "ALPHA green",
+             "alpha-green-1m": "ALPHA green 1-min", "nifty-intraday": "NIFTY Intraday", "blaze-butterfly": "Blaze Butterfly",
+             "om": "OM", "gann-buying": "Gann Buying", "delta-calendar": "Delta Calendar", "straddle-trend": "Straddle Trend"}
+    return alerts.start(PAPER_BOT_DIRS, names, set(PAPER_BOT_TASKS))
+
+
+paper_bot_alerts_thread = None if os.getenv("SHIV_DISABLE_BACKGROUND_TASKS") == "1" or TENANT_CONFIG else _start_paper_bot_alerts()
 
 
 if not TENANT_CONFIG:
