@@ -450,6 +450,18 @@ tr:hover .sc-chart, .sc-chart:focus-visible { opacity: 1; }
 .sc-conditions { padding: 12px 18px 16px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12px; }
 .sc-conditions summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
 .sc-conditions ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 3px; }
+/* Advisory page */
+.adv-nifty { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; padding: 14px 18px; margin: 14px 0; }
+.adv-nifty > div { display: grid; gap: 4px; }
+.adv-nifty strong { font-size: 18px; }
+.adv-nifty details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; font-weight: 600; }
+.adv-checks { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 12px; color: var(--ink-2); }
+.adv-row { cursor: pointer; }
+.adv-row:hover td { background: var(--surface-2); }
+.adv-name { display: block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adv-detail td { background: var(--surface-2); }
+.adv-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; padding: 6px 0; }
+.adv-auto { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
 .sc-zone-help { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .sc-zone { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .sc-zone.super { background: var(--good); color: #04220f; }
@@ -972,6 +984,12 @@ table.wl-table .wl-notes { max-width: 200px; overflow: hidden; font-size: 12px; 
 .dock-name small { color: var(--ink-3); font-size: 11px; font-weight: 500; white-space: nowrap; }
 .dock-name small.on { color: var(--good); }
 .bd-head .dock { max-width: 520px; }
+.bd-head .bot-control { max-width: 720px; background: var(--surface); }
+.bot-control .facts > div > .segmented { margin-top: 3px; }
+.bot-control .alert .badge { margin-right: 6px; }
+.bot-control.live { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.bot-ack { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bad-soft); color: var(--ink); font-size: 13px; line-height: 1.45; cursor: pointer; }
+.bot-ack input { width: 16px; height: 16px; margin-top: 2px; flex: none; accent-color: var(--bad); }
 .launch-brokers .dock-tile { padding: 12px; }
 .launch-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; color: var(--ink-3); font-size: 13px; }
 .launch-head h3 { color: var(--ink); font-size: 15px; font-weight: 650; }

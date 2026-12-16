@@ -3429,7 +3429,9 @@ def position_analyzer():
 # ------------------------------------------------------------------ scanner (indicator/fno_screener.py)
 # Two segments with the same conditions: "fno" (stocks with futures) and "cash" (every NSE stock).
 
-SCANNER_SEGMENTS = ("fno", "cash", "alpha")   # alpha: the ALPHA green strategy (strategies/alpha/scanner.py)
+# alpha: the ALPHA green strategy (strategies/alpha/scanner.py); intraday: the Advisory page's 15-minute option-buying
+# scanner (strategies/trade_advisor/scanner.py)
+SCANNER_SEGMENTS = ("fno", "cash", "alpha", "intraday")
 SCANNER_RESULT_PATHS = {segment: ROOT_DIR / "cache" / f"{segment}_scanner.json" for segment in SCANNER_SEGMENTS}
 SCANNER_LOCK = threading.Lock()
 SCANNER_STATE: dict[str, dict[str, Any]] = {
@@ -3469,6 +3471,11 @@ def _scanner_worker(api_key: str, access_token: str, segment: str = "fno") -> No
             from strategies.alpha.scanner import run_alpha_scan
 
             outcome = run_alpha_scan(kite, progress=progress, should_stop=should_stop)
+        elif segment == "intraday":
+            from dashboard_backend.alerts import notify
+            from strategies.trade_advisor.scanner import run_intraday_scan
+
+            outcome = run_intraday_scan(kite, progress=progress, should_stop=should_stop, notify=notify)
         else:
             outcome = run_scan(kite, progress=progress, should_stop=should_stop, segment=segment)
         outcome["matches"] = [{key: value for key, value in item.items() if key != "failed"} for item in outcome["matches"]]
@@ -3540,16 +3547,25 @@ PAPER_BOT_DIRS = {
     "delta-calendar": Path(PROJECT_ROOT) / "paper_trading" / "delta_calendar",
     # Straddle Trend: positional NIFTY iron fly, rolled then hedged in a one-way trend (auto-starts at 9:00).
     "straddle-trend": Path(PROJECT_ROOT) / "paper_trading" / "straddle_trend",
+    # Straddle Trend LIVE: the same rules with REAL Zerodha orders (started by hand from its page).
+    "straddle-trend-live": Path(PROJECT_ROOT) / "paper_trading" / "straddle_trend_live",
+    # Weekly Earning: credit spread + broken-wing put butterfly + double calendar, entered weekly at 3:15 pm.
+    "weekly-earning": Path(PROJECT_ROOT) / "paper_trading" / "weekly_earning",
+    # Weekly Earning LIVE: the same rules with REAL Zerodha orders (started by hand from its page).
+    "weekly-earning-live": Path(PROJECT_ROOT) / "paper_trading" / "weekly_earning_live",
 }
 # Windows Task Scheduler entries that start each bot at 9:00 on weekdays.
 PAPER_BOT_TASKS = {"trishul": "Trishul Paper Bot", "future-rollover": "Future Rollover Paper Bot",
-                   "alpha-green": "ALPHA Green Paper Bot", "straddle-trend": "Straddle Trend Paper Bot"}
+                   "alpha-green": "ALPHA Green Paper Bot", "straddle-trend": "Straddle Trend Paper Bot",
+                   "gann-buying": "Gann Buying Paper Bot", "weekly-earning": "Weekly Earning Paper Bot"}
 # The script each auto-started bot runs (from the project root), and its line in Task Scheduler.
 PAPER_BOT_SCRIPTS = {
     "trishul": ("backend/strategies/trishul_nifty/paper_bot.py", "Trishul (NIFTY) paper trading with virtual Rs 3 lakh."),
     "future-rollover": ("backend/strategies/future_rollover/paper_bot.py", "Future Rollover paper trading with virtual money."),
     "alpha-green": ("backend/strategies/alpha/paper_bot.py", "ALPHA green stocks paper trading with virtual Rs 10 lakh."),
     "straddle-trend": ("backend/strategies/straddle_trend/paper_bot.py", "Straddle Trend (NIFTY iron fly) paper trading with virtual Rs 5 lakh."),
+    "gann-buying": ("backend/strategies/gann_buying/paper_bot.py", "Gann Buying (NIFTY option buying) paper trading with virtual Rs 1 lakh."),
+    "weekly-earning": ("backend/strategies/weekly_earning/paper_bot.py", "Weekly Earning (NIFTY credit spread, broken wing, calendar) paper trading with virtual Rs 5 lakh."),
 }
 _PAPER_BOT_SCHEDULE_CACHE: dict[str, tuple[float, dict]] = {}
 
@@ -3656,6 +3672,7 @@ def paper_bot_files(bot: str):
         "log": log_lines,
         "signals": read_json("signals.json"),
         "schedule": _paper_bot_schedule(bot),
+        "process": _paper_bot_process(bot) if bot in PAPER_BOT_CONTROLS else None,
     })
 
 
@@ -3685,6 +3702,194 @@ def paper_bot_create_schedule(bot: str):
     if result.returncode != 0:
         return jsonify({"error": (result.stderr or result.stdout).strip() or "schtasks failed"}), 500
     return jsonify({"created": PAPER_BOT_TASKS[bot], "schedule": _paper_bot_schedule(bot)})
+
+
+# ---------------------------------------------------------------- start / stop / exit from the dashboard
+# Bots that can be started and stopped from their page. "paper" = virtual money; "live" = REAL Zerodha orders.
+# exit: the command that closes every open leg (close_all.py for paper, the live bot's own --exit for live).
+PAPER_BOT_CONTROLS = {
+    "straddle-trend": {"script": "backend/strategies/straddle_trend/paper_bot.py", "mode": "paper",
+                       "exit": ["backend/strategies/close_all.py", "straddle-trend"], "exit_timeout": 120},
+    "gann-buying": {"script": "backend/strategies/gann_buying/paper_bot.py", "mode": "paper",
+                    "exit": ["backend/strategies/close_all.py", "gann-buying"], "exit_timeout": 120},
+    "straddle-trend-live": {"script": "backend/strategies/straddle_trend/live_bot.py", "mode": "live",
+                            "exit": ["backend/strategies/straddle_trend/live_bot.py", "--exit"], "exit_timeout": 420},
+    "weekly-earning": {"script": "backend/strategies/weekly_earning/paper_bot.py", "mode": "paper",
+                       "exit": ["backend/strategies/close_all.py", "weekly-earning"], "exit_timeout": 120},
+    "weekly-earning-live": {"script": "backend/strategies/weekly_earning/live_bot.py", "mode": "live",
+                            "exit": ["backend/strategies/weekly_earning/live_bot.py", "--exit"], "exit_timeout": 600},
+}
+PAPER_BOT_STOP_FILE = "stop.request"         # read by the bot every poll (strategies/straddle_trend/paper_bot.py)
+PAPER_BOT_HALT_FILE = "halt.json"            # written by a live bot after a failed order (strategies/straddle_trend/live_bot.py)
+_PYTHON_PROCESSES: tuple[float, list[dict]] = (0.0, [])
+_PYTHON_PROCESSES_LOCK = threading.Lock()
+
+
+def _python_processes(max_age: float = 5.0) -> list[dict]:
+    """Running python processes with their command lines (Windows, cached a few seconds)."""
+    global _PYTHON_PROCESSES
+    with _PYTHON_PROCESSES_LOCK:
+        if time.time() - _PYTHON_PROCESSES[0] < max_age:
+            return _PYTHON_PROCESSES[1]
+        rows: list[dict] = []
+        if os.name == "nt":
+            script = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
+                      "Select-Object ProcessId, ParentProcessId, CommandLine, "
+                      "@{n='Started';e={$_.CreationDate.ToString('s')}} | ConvertTo-Json -Compress")
+            try:
+                result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                                        capture_output=True, text=True, timeout=15,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                parsed = json.loads(result.stdout or "[]") if result.returncode == 0 else []
+                rows = parsed if isinstance(parsed, list) else [parsed]
+            except (OSError, subprocess.SubprocessError, ValueError):
+                rows = []
+        _PYTHON_PROCESSES = (time.time(), rows)
+        return rows
+
+
+def _paper_bot_process(bot: str, max_age: float = 5.0) -> dict:
+    """Is the bot's session running (started by the 9:00 task or from the dashboard)? Top-level PIDs only:
+    a venv pythonw starts a child interpreter with the same command line."""
+    control = PAPER_BOT_CONTROLS[bot]
+    needle = control["script"].replace("/", "\\").lower()
+    matches = [row for row in _python_processes(max_age)
+               if needle in str(row.get("CommandLine") or "").replace("/", "\\").lower()
+               and not re.search(r"--(check|report|sim|exit)\b", str(row.get("CommandLine") or ""))]
+    ids = {row.get("ProcessId") for row in matches}
+    top = [row for row in matches if row.get("ParentProcessId") not in ids]
+    started = min((str(row.get("Started") or "") for row in top), default="") or None
+    halt = None
+    halt_path = PAPER_BOT_DIRS[bot] / PAPER_BOT_HALT_FILE
+    if halt_path.exists():
+        try:
+            halt = json.loads(halt_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            halt = {"time": "", "reason": "halt.json could not be read"}
+    return {"supported": os.name == "nt", "running": bool(top), "pids": [row.get("ProcessId") for row in top],
+            "started": started, "mode": control["mode"], "halt": halt}
+
+
+def _paper_bot_note(bot: str, message: str) -> None:
+    folder = PAPER_BOT_DIRS[bot]
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d %H:%M:%S")
+    with (folder / "bot.log").open("a", encoding="utf-8") as handle:
+        handle.write(f"[{stamp}] {message}\n")
+
+
+def _paper_bot_stop(bot: str) -> dict:
+    """Ask the bot to stop at its next poll; force it after 15 s (e.g. while it waits for the Zerodha login)."""
+    process = _paper_bot_process(bot, max_age=0)
+    if not process["running"]:
+        return {"stopped": False, "forced": False}
+    (PAPER_BOT_DIRS[bot] / PAPER_BOT_STOP_FILE).write_text(datetime.now().isoformat(), encoding="utf-8")
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        time.sleep(1.5)
+        if not _paper_bot_process(bot, max_age=0)["running"]:
+            return {"stopped": True, "forced": False}
+    for pid in _paper_bot_process(bot, max_age=0)["pids"]:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=15,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    (PAPER_BOT_DIRS[bot] / PAPER_BOT_STOP_FILE).unlink(missing_ok=True)
+    _paper_bot_note(bot, "STOPPED from the dashboard (forced: the bot did not answer within 15 s). "
+                         "Open positions are kept.")
+    return {"stopped": True, "forced": True}
+
+
+def _paper_bot_control(bot: str):
+    if bot not in PAPER_BOT_CONTROLS:
+        return None, (jsonify({"error": "This bot cannot be started or stopped from the dashboard yet"}), 404)
+    if os.name != "nt":
+        return None, (jsonify({"error": "Start and stop need Windows"}), 400)
+    return PAPER_BOT_CONTROLS[bot], None
+
+
+@app.post("/api/paper-bot/<bot>/start")
+@login_required
+def paper_bot_start(bot: str):
+    """Start today's session of a bot in the background (the same command the 9:00 task runs)."""
+    control, failure = _paper_bot_control(bot)
+    if failure:
+        return failure
+    payload = request.get_json(silent=True) or {}
+    mode = str(payload.get("mode") or "paper").lower()
+    if mode != control["mode"]:
+        return jsonify({"error": f"This page runs the {control['mode']} bot; nothing was started."}), 400
+    if mode == "live" and payload.get("confirm") != "LIVE":
+        return jsonify({"error": "Live start needs the confirmation LIVE. Nothing was started."}), 400
+    process = _paper_bot_process(bot, max_age=0)
+    if process["running"]:
+        return jsonify({"error": "The bot is already running"}), 409
+    if process["halt"]:
+        return jsonify({"error": "The bot is halted after a failed order. Check the positions in Kite, "
+                                 "then clear the halt before starting it."}), 409
+    python_dir = Path(sys.executable).parent
+    interpreter = python_dir / "pythonw.exe"
+    if not interpreter.exists():
+        interpreter = Path(sys.executable)
+    (PAPER_BOT_DIRS[bot] / PAPER_BOT_STOP_FILE).unlink(missing_ok=True)
+    _paper_bot_note(bot, "STARTED from the dashboard (LIVE: real Zerodha orders)." if mode == "live"
+                    else "STARTED from the dashboard (paper trading).")
+    flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+             | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    subprocess.Popen([str(interpreter), str(Path(PROJECT_ROOT) / control["script"])], cwd=str(PROJECT_ROOT),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=flags, close_fds=True)
+    time.sleep(1.5)
+    return jsonify({"started": True, "process": _paper_bot_process(bot, max_age=0)})
+
+
+@app.post("/api/paper-bot/<bot>/stop")
+@login_required
+def paper_bot_stop(bot: str):
+    """Stop today's session. Open positions stay open; the 9:00 auto-start runs the bot again next weekday."""
+    _, failure = _paper_bot_control(bot)
+    if failure:
+        return failure
+    result = _paper_bot_stop(bot)
+    return jsonify({**result, "process": _paper_bot_process(bot, max_age=0)})
+
+
+@app.post("/api/paper-bot/<bot>/exit")
+@login_required
+def paper_bot_exit(bot: str):
+    """Stop the bot, then close every open position with the bot's own exit code: paper fills for the paper bot
+    (close_all.py), REAL orders for the live bot (live_bot.py --exit)."""
+    control, failure = _paper_bot_control(bot)
+    if failure:
+        return failure
+    if control["mode"] == "live" and (request.get_json(silent=True) or {}).get("confirm") != "LIVE":
+        return jsonify({"error": "Live exit needs the confirmation LIVE. Nothing was closed."}), 400
+    stop = _paper_bot_stop(bot)
+    script, *args = control["exit"]
+    try:
+        result = subprocess.run([sys.executable, str(Path(PROJECT_ROOT) / script), *args],
+                                cwd=str(PROJECT_ROOT), capture_output=True, text=True, encoding="utf-8",
+                                timeout=control["exit_timeout"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        lines = [line for line in (result.stdout or "").splitlines() if line.strip().startswith("{")]
+        closed = json.loads(lines[-1]) if lines else {"ok": False, "error": (result.stderr or "the exit gave no answer").strip()[-400:]}
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        closed = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    status = 200 if closed.get("ok") else 500
+    return jsonify({**closed, "stopped": stop["stopped"], "process": _paper_bot_process(bot, max_age=0)}), status
+
+
+@app.post("/api/paper-bot/<bot>/clear-halt")
+@login_required
+def paper_bot_clear_halt(bot: str):
+    """Remove a live bot's halt after the user checked the positions in Kite. The bot is not started."""
+    control, failure = _paper_bot_control(bot)
+    if failure:
+        return failure
+    halt_path = PAPER_BOT_DIRS[bot] / PAPER_BOT_HALT_FILE
+    if not halt_path.exists():
+        return jsonify({"error": "The bot is not halted"}), 409
+    reason = halt_path.read_text(encoding="utf-8", errors="replace")
+    halt_path.unlink()
+    _paper_bot_note(bot, f"HALT CLEARED from the dashboard (the positions in Kite were checked). Was: {reason}")
+    return jsonify({"cleared": True, "process": _paper_bot_process(bot, max_age=0)})
 
 
 @app.get("/api/paper-bots/risk")
@@ -3748,6 +3953,21 @@ PAPER_BOT_RECORDS = {
         periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
         paper_dir=PAPER_BOT_DIRS["straddle-trend"],
     ),
+    "straddle-trend-live": RecordSource(    # the same backtest, then the live account's days
+        capital=500000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "straddle_trend" / "from_2024_07_lot65_wings1000",
+        periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["straddle-trend-live"],
+    ),
+    "weekly-earning": RecordSource(         # NSE end-of-day prices from Jul 2024, 1 lot each, 0.5-point slippage
+        capital=500000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "weekly_trio" / "weekly_earning",
+        periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["weekly-earning"],
+    ),
+    "weekly-earning-live": RecordSource(    # the same backtest, then the live account's days
+        capital=500000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "weekly_trio" / "weekly_earning",
+        periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["weekly-earning-live"],
+    ),
 }
 
 
@@ -3778,7 +3998,7 @@ def scanner_run():
     with SCANNER_LOCK:
         busy = next((name for name, state in SCANNER_STATE.items() if state["running"]), None)
         if busy:  # both scans share Zerodha's historical-data rate limit: one at a time
-            label = {"fno": "F&O", "cash": "cash", "alpha": "Alpha"}[busy]
+            label = {"fno": "F&O", "cash": "cash", "alpha": "Alpha", "intraday": "Advisory"}[busy]
             return jsonify({"error": f"The {label} scan is still running. Wait for it to finish or stop it."}), 409
         SCANNER_STATE[segment].update(running=True, stopping=False, done=0, total=0, phase="prices", error=None,
                                       startedAt=datetime.now().isoformat(timespec="seconds"))
@@ -4564,11 +4784,87 @@ def _start_paper_bot_alerts():
 
     names = {"trishul": "Trishul", "future-rollover": "Future Rollover", "alpha-green": "ALPHA green",
              "alpha-green-1m": "ALPHA green 1-min", "nifty-intraday": "NIFTY Intraday", "blaze-butterfly": "Blaze Butterfly",
-             "om": "OM", "gann-buying": "Gann Buying", "delta-calendar": "Delta Calendar", "straddle-trend": "Straddle Trend"}
+             "om": "OM", "gann-buying": "Gann Buying", "delta-calendar": "Delta Calendar", "straddle-trend": "Straddle Trend",
+             "straddle-trend-live": "Straddle Trend LIVE (real orders)", "weekly-earning": "Weekly Earning",
+             "weekly-earning-live": "Weekly Earning LIVE (real orders)"}
     return alerts.start(PAPER_BOT_DIRS, names, set(PAPER_BOT_TASKS))
 
 
 paper_bot_alerts_thread = None if os.getenv("SHIV_DISABLE_BACKGROUND_TASKS") == "1" or TENANT_CONFIG else _start_paper_bot_alerts()
+
+
+# ------------------------------------------------------------------ Advisory auto-scan (+ Telegram alerts)
+# When switched on from the Advisory page, the dashboard runs the 15-minute scan by itself 30 s after every candle
+# closes (9:30 am - 3:15 pm, weekdays), so the signal log and Telegram alerts stay on time with the page closed.
+
+ADVISORY_AUTO_PATH = ROOT_DIR / "cache" / "advisory_auto.json"
+ADVISORY_SCAN_FROM, ADVISORY_SCAN_UNTIL = 9 * 60 + 30, 15 * 60 + 15
+
+
+def _advisory_auto_enabled() -> bool:
+    try:
+        return bool(json.loads(ADVISORY_AUTO_PATH.read_text(encoding="utf-8")).get("enabled"))
+    except (OSError, ValueError):
+        return False
+
+
+def _advisory_start_scan() -> str | None:
+    """Start an intraday scan with the newest Zerodha session; an error text when it cannot start."""
+    with app.app_context():
+        broker = Broker.query.filter(Broker.broker == "zerodha", Broker.access_token_enc.isnot(None)) \
+            .order_by(Broker.created_at.desc()).first()
+        if broker is None or not broker.access_token:
+            return "no Zerodha session"
+        api_key, token = broker.api_key, broker.access_token
+    with SCANNER_LOCK:
+        if any(state["running"] for state in SCANNER_STATE.values()):
+            return "another scan is running"
+        SCANNER_STATE["intraday"].update(running=True, stopping=False, done=0, total=0, phase="prices", error=None,
+                                         startedAt=datetime.now().isoformat(timespec="seconds"))
+    threading.Thread(target=_scanner_worker, args=(api_key, token, "intraday"), name="intraday-scanner", daemon=True).start()
+    return None
+
+
+def _advisory_scheduler() -> None:
+    done: set[str] = set()
+    while True:
+        try:
+            now = datetime.now()
+            minutes = now.hour * 60 + now.minute
+            slot = f"{now:%Y-%m-%d} {minutes // 15 * 15}"
+            if (now.weekday() < 5 and ADVISORY_SCAN_FROM <= minutes <= ADVISORY_SCAN_UNTIL and minutes % 15 == 0
+                    and now.second >= 30 and slot not in done and _advisory_auto_enabled()):
+                done.add(slot)
+                problem = _advisory_start_scan()
+                if problem:
+                    print(f"[advisory] {now:%H:%M} auto-scan skipped: {problem}", flush=True)
+        except Exception as exc:  # never let the scheduler die
+            print(f"[advisory] scheduler error: {exc}", flush=True)
+        time.sleep(10)
+
+
+@app.get("/api/advisory/auto")
+@login_required
+def advisory_auto_get():
+    from dashboard_backend.alerts import telegram_settings
+
+    token, chat = telegram_settings()
+    return jsonify({"enabled": _advisory_auto_enabled(), "telegram": bool(token and chat), "telegramToken": bool(token)})
+
+
+@app.post("/api/advisory/auto")
+@login_required
+def advisory_auto_set():
+    enabled = bool((request.get_json(silent=True) or {}).get("enabled"))
+    ADVISORY_AUTO_PATH.parent.mkdir(parents=True, exist_ok=True)
+    ADVISORY_AUTO_PATH.write_text(json.dumps({"enabled": enabled}), encoding="utf-8")
+    return jsonify({"enabled": enabled})
+
+
+advisory_scheduler_thread = None
+if os.getenv("SHIV_DISABLE_BACKGROUND_TASKS") != "1" and not TENANT_CONFIG:
+    advisory_scheduler_thread = threading.Thread(target=_advisory_scheduler, name="advisory-scheduler", daemon=True)
+    advisory_scheduler_thread.start()
 
 
 if not TENANT_CONFIG:

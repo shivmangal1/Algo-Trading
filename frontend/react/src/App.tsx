@@ -9,6 +9,7 @@ import { ManualOrder } from "./dialogs/ManualOrder";
 import { PositionAnalyzer } from "./dialogs/PositionAnalyzer";
 import { StoplossDialog } from "./dialogs/StoplossDialog";
 import { StrategyDialog } from "./dialogs/StrategyDialog";
+import { AdvisoryPage } from "./pages/Advisory";
 import { BacktestPage } from "./pages/Backtest";
 import { BooksPage } from "./pages/Books";
 import { ConsolePage } from "./pages/Console";
@@ -21,8 +22,8 @@ import { WatchlistPage } from "./pages/Watchlist";
 import { useWatchlist } from "./lib/watchlist";
 import { useStore } from "./state/store";
 
-export type Route = "overview" | "strategies" | "console" | "books" | "chain" | "scanner" | "backtest" | "paperbot" | "watchlist";
-const ROUTES: Route[] = ["overview", "strategies", "console", "books", "chain", "scanner", "backtest", "paperbot", "watchlist"];
+export type Route = "overview" | "strategies" | "console" | "books" | "chain" | "scanner" | "advisory" | "backtest" | "paperbot" | "watchlist";
+const ROUTES: Route[] = ["overview", "strategies", "console", "books", "chain", "scanner", "advisory", "backtest", "paperbot", "watchlist"];
 
 function currentRoute(): Route {
   const name = location.hash.replace(/^#\/?/, "").split("/")[0] as Route;  // "#/paperbot/<bot>" -> paperbot
@@ -49,7 +50,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const titles: Record<Route, string> = { overview: "Dashboard", strategies: "Strategies", console: "Live console", books: "Trading books", chain: "Option chain", scanner: "Scanner", backtest: "Backtest", paperbot: "Paper bots", watchlist: "Watchlist" };
+    const titles: Record<Route, string> = { overview: "Dashboard", strategies: "Strategies", console: "Live console", books: "Trading books", chain: "Option chain", scanner: "Scanner", advisory: "Advisory", backtest: "Backtest", paperbot: "Paper bots", watchlist: "Watchlist" };
     document.title = `${titles[route]} · Shiv Algo`;
   }, [route]);
 
@@ -73,6 +74,7 @@ export function App() {
           {route === "books" && <BooksPage />}
           {route === "chain" && <OptionChainPage />}
           {route === "scanner" && <ScannerPage />}
+          {route === "advisory" && <AdvisoryPage />}
           {route === "backtest" && <BacktestPage />}
           {route === "paperbot" && <PaperBotPage />}
           {route === "watchlist" && <WatchlistPage watch={watch} />}

@@ -105,6 +105,7 @@ CLOSERS: dict[str, Callable[[Any], Any]] = {
     "om": _whole("strategies.om.paper_bot", "OmBot", "close_spread"),
     "delta-calendar": _whole("strategies.delta_calendar.paper_bot", "DeltaCalendarBot", "close_legs"),
     "straddle-trend": _whole("strategies.straddle_trend.paper_bot", "StraddleTrendBot", "close_position"),
+    "weekly-earning": _whole("strategies.weekly_earning.paper_bot", "WeeklyEarningBot", "close_all"),
 }
 
 
@@ -145,7 +146,7 @@ def _state_file(bot_id: str) -> Path:
     folders = {"trishul": "trishul_nifty", "future-rollover": "future_rollover", "alpha-green": "alpha_green",
                "alpha-green-1m": "alpha_green_1m", "nifty-intraday": "nifty_intraday", "gann-buying": "gann_buying",
                "blaze-butterfly": "blaze_butterfly", "om": "om", "delta-calendar": "delta_calendar",
-               "straddle-trend": "straddle_trend"}
+               "straddle-trend": "straddle_trend", "weekly-earning": "weekly_earning"}
     return BACKEND_DIR.parent / "paper_trading" / folders[bot_id] / "state.json"
 
 

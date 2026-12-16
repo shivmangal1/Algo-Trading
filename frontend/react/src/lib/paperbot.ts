@@ -1,9 +1,28 @@
 // Paper-trading bots: data shapes and plain-language helpers for the Paper bots page.
 import { marketSession } from "./format";
 
-export type BotId = "trishul" | "future-rollover" | "alpha-green" | "alpha-green-1m" | "nifty-intraday" | "blaze-butterfly" | "om" | "gann-buying" | "delta-calendar" | "straddle-trend";
+export type BotId = "trishul" | "future-rollover" | "alpha-green" | "alpha-green-1m" | "nifty-intraday" | "blaze-butterfly" | "om" | "gann-buying" | "delta-calendar" | "straddle-trend" | "straddle-trend-live" | "weekly-earning" | "weekly-earning-live";
 /** Bots started by hand: no 9:00 auto-start task. */
-export const MANUAL_BOTS: BotId[] = ["alpha-green-1m", "nifty-intraday", "blaze-butterfly", "om", "gann-buying", "delta-calendar"];
+export const MANUAL_BOTS: BotId[] = ["alpha-green-1m", "nifty-intraday", "blaze-butterfly", "om", "delta-calendar", "straddle-trend-live", "weekly-earning-live"];
+/** Accounts that trade REAL money (real broker orders), not virtual money. */
+export const LIVE_BOTS: BotId[] = ["straddle-trend-live", "weekly-earning-live"];
+export const isLiveBot = (id: BotId) => LIVE_BOTS.includes(id);
+/** The Straddle Trend rules, on paper or live. */
+export const isStraddleTrend = (id: BotId) => id === "straddle-trend" || id === "straddle-trend-live";
+/** The Weekly Earning rules (credit spread + broken wing + calendar), on paper or live. */
+export const isWeeklyEarning = (id: BotId) => id === "weekly-earning" || id === "weekly-earning-live";
+/** The paper and live pages of one strategy, for the Mode switch. */
+export const MODE_PAIRS: Partial<Record<BotId, { paper: BotId; live: BotId }>> = {
+  "straddle-trend": { paper: "straddle-trend", live: "straddle-trend-live" },
+  "straddle-trend-live": { paper: "straddle-trend", live: "straddle-trend-live" },
+  "weekly-earning": { paper: "weekly-earning", live: "weekly-earning-live" },
+  "weekly-earning-live": { paper: "weekly-earning", live: "weekly-earning-live" },
+};
+/** One open structure of the Weekly Earning bot (its legs are in state.legs, role "<code>:<role>"). */
+export interface WeeklyPosition {
+  code: "CS" | "BWB" | "CAL"; name: string; opened: string; expiry: string; far_expiry: string; credit: number;
+  max_loss: number; take: number; lot: number; spot: number; note: string; margin: number; booked: number;
+}
 /** The ALPHA green stock bots: the official one and the 1-minute test account. */
 export const isAlphaBot = (id: BotId) => id === "alpha-green" || id === "alpha-green-1m";
 
@@ -37,6 +56,9 @@ export interface BotState {
   future_symbol?: string; entry_future?: number; ref_price?: number; rolls?: number; hedges_used?: number;
   hedge_entry?: number; hedge_dir?: number; position_pnl?: number; last_exit_day?: string;
   last_check?: { time: string; future: number; action: string; move?: number; delta?: number; mtm?: number; checks: [string, boolean][] };
+  // Weekly Earning
+  positions?: WeeklyPosition[]; entered?: Record<string, string>;
+  weekly_plan?: { time: string; spot: number; plans: Record<string, { name: string; ok: boolean; note: string; checks: [string, boolean][] }> };
 }
 export interface Live { time: string; spot: number; unrealized: number; equity: number; near_future?: number; far_future?: number; cash?: number; positions?: number }
 export interface Schedule { supported: boolean; enabled: boolean; exists?: boolean; status?: string; next_run?: string; last_run?: string; last_result?: string }
@@ -47,7 +69,12 @@ export interface Signals {
   waiting: { symbol: string; rs65: number; rsi: number; close: number }[];
   near: { symbol: string; red: string[]; rsi: number; rs65: number }[];
 }
-export interface BotData { state: BotState | null; live: Live | null; daily: Row[]; trades: Row[]; log: string[]; schedule?: Schedule; signals?: Signals | null }
+/** The bot's session process, for bots that can be started and stopped from the dashboard. */
+export interface BotProcess {
+  supported: boolean; running: boolean; pids: number[]; started: string | null; mode: "paper" | "live";
+  halt: { time: string; reason: string } | null;      // a live bot that stopped after a failed order
+}
+export interface BotData { state: BotState | null; live: Live | null; daily: Row[]; trades: Row[]; log: string[]; schedule?: Schedule; signals?: Signals | null; process?: BotProcess | null }
 
 export const LOT_SIZE = 65;
 
@@ -64,7 +91,7 @@ export interface BotProfile {
   backtestNote: string;               // where the pre-paper numbers come from
 }
 
-export const BOTS: Record<BotId, BotProfile> = {
+const PROFILES: Record<Exclude<BotId, "straddle-trend-live" | "weekly-earning-live">, BotProfile> = {
   trishul: {
     name: "Trishul (NIFTY)", short: "Trishul", style: "Monthly swing · trend following", capital: 300000, folder: "trishul_nifty",
     mark: "T", instruments: ["NIFTY"], market: "NIFTY", backtestNote: "a backtest on end-of-day option prices with estimated charges and slippage", direction: "Directional", kind: "Futures + option selling", cadence: "Monthly, on the 15th",
@@ -265,25 +292,89 @@ export const BOTS: Record<BotId, BotProfile> = {
     name: "Gann Buying (NIFTY)", short: "Gann Buying", style: "Intraday · option buying on GANN levels", capital: 100000, folder: "gann_buying",
     mark: "GB", instruments: ["NIFTY"], market: "NIFTY", direction: "Directional", kind: "Buys ATM call or put, 5-minute candles", cadence: "Intraday, 9:20 am – 3:15 pm",
     backtestNote: "no option backtest: there is no intraday option price history, so only paper-trading days are shown (on NIFTY points, Dec 2025 – Dec 2026: 417 trades, 31% winners, +1,664 points)",
-    summary: "Buys the ATM call when NIFTY regains a Linear GANN level with all four ALPHA boxes green, or the ATM put when it loses one with all four red. Stop on the level, target the next level.",
-    description: "Every 5 minutes it checks NIFTY against the Linear GANN levels (25281, 25601, 25921 …) and the ALPHA boxes: RSI, ADX, EMA21 and EMA50. LONG: NIFTY dipped below a level in the last 75 candles and now closes back above it, with all four boxes green → it buys one lot of the ATM call. SHORT: the mirror below a level with all four boxes red → the ATM put. The stop-loss is a 5-minute close back across the level, the target is the next GANN level, and everything is closed at 3:15 pm.",
+    summary: "Buys the ATM call when a 5-minute candle breaks out above a Linear GANN level with all four ALPHA boxes green, or the ATM put on a breakdown with all four red. Max loss ₹2,000 a trade, 2 trades a day.",
+    description: "Every 5 minutes it checks NIFTY against the Linear GANN levels (25281, 25601, 25921 …), used as breakout lines, and the ALPHA boxes: RSI, ADX, EMA21 and EMA50. LONG: the previous candle of the day closed below a level and this one closes above it, with all four boxes green → it buys one lot of the ATM call. SHORT: the mirror, a breakdown with all four boxes red → the ATM put. A gap over a level is not a breakout: it waits for price to come back and break the level during the session. The option is sold if it is down ₹2,000, or on a 5-minute close back across the level; the target is the next GANN level, and everything is closed at 3:15 pm.",
     builtFor: { title: "Trend days that start at a GANN level", points: ["NIFTY reclaims a level and runs to the next one", "RSI, ADX and the EMAs all agree", "Moves big enough to beat the option's time decay"] },
     struggles: { title: "Choppy days around a level", points: ["NIFTY keeps crossing the same level", "Small moves eaten by spread and time decay", "Late-day setups with little time left"] },
     risks: [
-      "Backtest on NIFTY points: only about 1 in 10 trades reaches the next level; 6 of 13 months lost money and the worst run was 12 losses in a row.",
-      "The average gain (about 4 NIFTY points a trade) is below the estimated option cost of spread and decay, so bought options may lose overall.",
-      "Started by hand each day; it has no auto-start.",
+      "Replay of the breakout rule, 18 Sep – 16 Dec 2026: 68 trades, 19% winners, about +₹19,000 on estimated option prices before charges and spread (roughly +₹10,000 after). Only 1 trade reached the next GANN level; a few trend days made all the profit.",
+      "Most days are small losses: up to ₹2,000 a trade, ₹4,000 a day with 2 trades.",
+      "It only trades while it runs: use Start on this page, or create the 9:00 auto-start under Technical details.",
     ],
     steps: [
       "Indicators on 5-minute NIFTY candles: Linear GANN levels, RSI 14, ADX 14 (DI+ / DI−), EMA 21, EMA 50.",
-      "LONG: a close below the GANN level in the last 75 candles, now a close above it, RSI > 50, DI+ > DI−, close above EMA 21 and EMA 50 → BUY 1 lot ATM CALL.",
-      "SHORT: a close above the level, now a close below it, RSI < 50, DI− > DI+, close below EMA 21 and EMA 50 → BUY 1 lot ATM PUT.",
-      "Stop-loss: a 5-minute close back across the GANN level. Target: NIFTY reaches the next GANN level.",
-      "Entries 9:20 am – 2:45 pm, one position at a time, at most 3 trades a day. Square-off at 3:15 pm.",
-      "Start it with: python strategies\\gann_buying\\paper_bot.py (from backend).",
+      "LONG (breakout): the previous candle of today closed below the GANN level, this one closes above it, RSI > 50, DI+ > DI−, close above EMA 21 and EMA 50 → BUY 1 lot ATM CALL.",
+      "SHORT (breakdown): the previous candle of today closed above the level, this one closes below it, RSI < 50, DI− > DI+, close below EMA 21 and EMA 50 → BUY 1 lot ATM PUT.",
+      "A gap over a level is not a breakout: no trade at the open; it waits for price to come back and break the level during the session.",
+      "Max loss: the option down ₹2,000 on the lot → sold at once. Stop-loss: a 5-minute close back across the GANN level. Target: NIFTY reaches the next GANN level.",
+      "Entries 9:20 am – 2:45 pm, one position at a time, at most 2 trades a day. Square-off at 3:15 pm.",
+      "Start it from this page (Run this bot), with the 9:00 auto-start, or: python backend/strategies/gann_buying/paper_bot.py (from the project root).",
+    ],
+  },
+  "weekly-earning": {
+    name: "Weekly Earning (NIFTY)", short: "Weekly Earning", style: "Weekly · 3 option-selling structures", capital: 500000, folder: "weekly_earning",
+    mark: "WE", instruments: ["NIFTY"], market: "NIFTY", direction: "Neutral", kind: "Credit spread + broken-wing butterfly + double calendar", cadence: "Weekly, 3:15 pm",
+    backtestNote: "a backtest on NSE end-of-day prices (Jul 2024 – Dec 2026, one lot of each structure) with full NSE charges and 0.5 point slippage; targets checked once a day at the close",
+    summary: "Each week at 3:15 pm it opens up to three NIFTY structures, 7–14 days to expiry: a credit spread with the trend, a broken-wing put butterfly for a credit, and a double calendar when VIX is low. Targets 50% / 50% / 25%; closed the day before expiry.",
+    description: "An all-weather mix from the course transcript you shared. The credit spread earns when NIFTY goes up or stays (a bull put above the 20-day EMA, a bear call below it). The broken-wing put butterfly earns when NIFTY is flat or drifts down to its centre, and is only opened for a net credit. The double calendar earns when NIFTY is sideways and volatility holds or rises, and is only opened when India VIX is in the lower 40% of its year. Each structure has a known maximum loss before entry and no stop-loss: positions are kept small instead.",
+    builtFor: { title: "Calm and slowly trending weeks", points: ["NIFTY stays inside about 2–3% for the week", "A slow drift that the credit spread is on the right side of", "Volatility steady or rising for the calendar"] },
+    struggles: { title: "Fast moves", points: ["A crash through the put spread and below the butterfly's lower wing: both put trades lose together", "A sharp rally through a bear call spread", "Volatility falling hard (the calendar)"] },
+    risks: [
+      "Backtest Jul 2024 – Dec 2026, one lot of each: −₹70,749 over 207 trades (71% winners), worst drawdown −₹78,836. Credit spread (breakeven 3%) −₹48,037; broken-wing butterfly +₹20,421; double calendar −₹43,132. The data has no crash like March 2020.",
+      "A credit spread risks about ₹29,000 a lot, more than 1% of ₹5 lakh (₹5,000). The page shows each structure's maximum loss before entry; it is not a block.",
+      "No stop-loss: a fast move can take the full maximum loss of a structure before the time exit.",
+    ],
+    steps: [
+      "Once a week, at 3:15 pm on the first weekday the bot runs, for each structure that is flat. Short options are the first weekly expiry 7–14 days away.",
+      "Credit spread: NIFTY at or above its 20-day EMA → bull put spread, below → bear call spread. Sell 1 OTM, buy 1 a width of 2% of NIFTY further out; short strike chosen so the breakeven is about 3% away. Target 50% of the credit.",
+      "Broken-wing put butterfly: centre 0.5% below NIFTY. Buy 1 put a wing (1% of NIFTY) above, sell 2 at the centre, buy 1 two wings below. Only for a net credit. Target 50% of the credit.",
+      "Double calendar: only when India VIX's 1-year percentile is below 40. Sell the near put 1% below and call 1% above NIFTY, buy the same strikes one weekly expiry later. Target 25% of the debit.",
+      "Bought legs are opened first; on an exit the sold legs are bought back first. Targets are checked every few seconds at exit prices.",
+      "Time exit: 3:15 pm on the last weekday before the short expiry (at once if that day was missed).",
+      "Start it from this page (Run this bot), with the 9:00 auto-start, or: python backend/strategies/weekly_earning/paper_bot.py (from the project root).",
     ],
   },
 };
+
+const paperStraddle = PROFILES["straddle-trend"];
+export const BOTS: Record<BotId, BotProfile> = { ...PROFILES, "straddle-trend-live": {
+  ...paperStraddle,
+  name: "Straddle Trend · LIVE", short: "Straddle Trend LIVE", style: "Monthly · iron fly, trend adjusted · real orders",
+  folder: "straddle_trend_live", mark: "ST", cadence: "Positional, 4 checks a day · started by hand",
+  backtestNote: `${paperStraddle.backtestNote}. After that come the days of this live account: real Zerodha orders, P&L from the actual fill prices with estimated charges`,
+  summary: "The Straddle Trend rules with REAL Zerodha orders: 1 lot, 1000-point wings, limit at the touch then market. Halts itself if an order fails.",
+  risks: [
+    "REAL MONEY: every roll, hedge and exit is a real order on your Zerodha account (NFO, NRML, tag STRADDLETREND).",
+    "It is started by hand and has no 9:00 auto-start. While it is stopped, nothing watches the ₹40,000 hard stop.",
+    "A failed or partly filled order halts the bot. The position may then be half-adjusted: check Kite before clearing the halt.",
+    ...paperStraddle.risks,
+  ],
+  steps: [
+    ...paperStraddle.steps,
+    "Orders: a LIMIT at the touch (ask to buy, bid to sell); not filled in 10 s → cancelled and the rest sent at MARKET with Zerodha's market protection. Wings are bought first; on an exit the sold legs are bought back first.",
+    "At start, the open legs are checked against your Zerodha positions; a missing leg halts the bot.",
+    "Start it with: python backend/strategies/straddle_trend/live_bot.py (from the project root), or Start live on this page.",
+  ],
+}, "weekly-earning-live": {
+  ...PROFILES["weekly-earning"],
+  name: "Weekly Earning · LIVE", short: "Weekly Earning LIVE", style: "Weekly · 3 option-selling structures · real orders",
+  folder: "weekly_earning_live", cadence: "Weekly, 3:15 pm · started by hand",
+  backtestNote: `${PROFILES["weekly-earning"].backtestNote}. After that come the days of this live account: real Zerodha orders, P&L from the actual fill prices with estimated charges`,
+  summary: "The Weekly Earning rules with REAL Zerodha orders: 1 lot of each structure, limit at the touch then market. Skips a structure if margin is short; halts itself if an order fails.",
+  risks: [
+    "REAL MONEY: every entry and exit is a real order on your Zerodha account (NFO, NRML, tag WEEKLYEARN).",
+    "It is started by hand and has no 9:00 auto-start. It only enters and exits while it runs: run it on entry days and on the day before expiry.",
+    "A failed or partly filled order halts the bot. A structure may then be half-open: check Kite before clearing the halt.",
+    ...PROFILES["weekly-earning"].risks,
+  ],
+  steps: [
+    ...PROFILES["weekly-earning"].steps.slice(0, -1),
+    "Orders: a LIMIT at the touch (ask to buy, bid to sell); not filled in 10 s → cancelled and the rest sent at MARKET with Zerodha's market protection.",
+    "Before each entry, Zerodha's margin for the structure is compared with your free margin; too little → that structure is skipped for the week, no order sent.",
+    "At start, the open legs are checked against your Zerodha positions; a missing leg halts the bot.",
+    "Start it with Start live on this page, or: python backend/strategies/weekly_earning/live_bot.py (from the project root).",
+  ],
+} };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKLY_MONTH: Record<string, string> = { O: "Oct", N: "Nov", D: "Dec" };

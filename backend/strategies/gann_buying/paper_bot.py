@@ -4,18 +4,22 @@ PAPER TRADING ONLY: live Zerodha prices, virtual money, no real orders are ever 
 
 Rules, checked when each 5-minute NIFTY candle closes, one position at a time. Only the GANN level and four boxes
 of the ALPHA table count (RSI (14), ADX (14), EMA21, EMA50); MACD Hist, RS, EMA100/200 and VWAP are ignored.
-    LONG   NIFTY has REGAINED a Linear GANN level (a 5-min close below it in the last session, now at or above it)
-           and the four boxes are green: RSI Buy (> 50), ADX Buy+ (DI+ > DI-), close above EMA21, close above EMA50.
-           This candle must complete it (the previous candle did not already have all of it)
-                                                                          -> BUY 1 lot of the ATM CALL
-           (11 Dec: gap down under 25601, back above it, then above EMA50 near 12:00;
-            25 Nov 9:15: gap up through 25601, target 25921 reached at 11:40)
-    SHORT  the mirror: NIFTY has LOST a GANN level (a close at or above it in the last session, now below it)
-           and the four boxes are red: RSI Sell, ADX Sell-, close below EMA21 and EMA50
+    The GANN level is a BREAKOUT LINE (the user's rule, 17 Dec 2026): only the candle that crosses it counts.
+    LONG   BREAKOUT: this 5-min candle closes at or above a Linear GANN level, the previous candle of TODAY closed
+           below it, and on this same candle the four boxes are green: RSI Buy (> 50), ADX Buy+ (DI+ > DI-),
+           close above EMA21, close above EMA50                           -> BUY 1 lot of the ATM CALL
+    SHORT  BREAKDOWN, the mirror: closes below the level, the previous candle of today closed at or above it,
+           the four boxes red: RSI Sell, ADX Sell-, close below EMA21 and EMA50
                                                                           -> BUY 1 lot of the ATM PUT
-           (23 Nov 11:35: back under 25601)
+    A GAP over a level is not a breakout: no trade at the open; the bot waits for price to come back to the level and
+    break it again during the session. A box that turns later does not count: the breakout candle must have all four.
+    (15 Dec: gap up over 25921 -> no trade at 9:20; back under it from 9:40 with the boxes mixed -> no short;
+     12:25 candle closes 25,931.60 above 25921 with the four boxes green -> LONG at 12:30.
+     16 Dec: gap down under 25921 and never back to it -> no trade.)
     Entries from 9:20 am (the first candle's close) to 2:45 pm.
 Exits:
+    MAX LOSS   the option is down Rs MAX_LOSS_RS (2,000) on the lot: sold at once, checked every few seconds on the
+               option's live price (the user's rule, 17 Dec 2026: the stop is strict to Rs 2k a trade)
     STOP-LOSS  a 5-minute close back across that GANN level (closing basis): below it for a long, above for a short
     TARGET     NIFTY reaches the next GANN level (long at 25601 -> 25921; short at 25921 -> 25601),
                checked every few seconds on the live NIFTY price
@@ -62,10 +66,12 @@ from strategies.trishul_nifty.paper_bot import (  # noqa: E402  (read-only Zerod
 )
 
 OUT_DIR = Path(os.getenv("GANN_BUYING_PAPER_DIR") or ROOT_DIR / "paper_trading" / "gann_buying")
+STOP_FILE = "stop.request"       # written by the dashboard's Stop button: the session ends at the next poll
 CAPITAL = 100_000.0              # virtual money: one bought ATM lot costs roughly Rs 8,000-15,000
 LOTS = 1
 REGAIN_LOOKBACK = 75             # "regained": a close on the other side of the level in the last 75 candles (1 session)
-MAX_TRADES = 3
+MAX_TRADES = 2                   # the user's rule, 17 Dec 2026: only two trades a day
+MAX_LOSS_RS = 2_000.0            # hard stop per trade, in rupees on the lot (premium fall x quantity)
 ENTRY_START = dt_time(9, 20)     # the opening 5-minute candle's close (a gap that regains a level trades at once)
 ENTRY_END = dt_time(14, 45)
 SQUARE_OFF = dt_time(15, 15)
@@ -139,10 +145,34 @@ def _holds(row: dict[str, Any], level: float, side: str) -> bool:
     return beyond and all(ok for _, ok in alpha_boxes(row, side))
 
 
-def evaluate(rows: Sequence[dict[str, Any]], lookback: int = REGAIN_LOOKBACK, touch: bool = False) -> dict[str, Any]:
+def breakout_checks(last: dict[str, Any], prev: dict[str, Any], level: float, side: str) -> list[tuple[str, bool]]:
+    """The GANN level as a breakout line (the user's rule, 17 Dec 2026): THIS candle closes across the level from the
+    other side, during today's session. A gap over the level is not a breakout: the bot waits until price comes back
+    to the level and breaks it again (15 Dec: gap up over 25921 at 9:15 -> no trade; back under it from 9:40; the
+    12:25 candle closed 25,931.60 above it with the four boxes green -> LONG at 12:30)."""
+    up = side == "LONG"
+    close, before = last["close"], prev.get("close")
+    same_day = bool(prev.get("timestamp")) and prev["timestamp"].date() == last["timestamp"].date()
+    crossed = before is not None and ((before < level <= close) if up else (before >= level > close))
+    word = "above" if up else "below"
+    return [
+        (f"{'Breakout above' if up else 'Breakdown below'} GANN {level:,.0f}: the previous candle closed "
+         f"{before or 0:,.2f} ({'below' if up else 'above'} it), this one {close:,.2f} ({word} it)", crossed),
+        ("During the session, not a gap: " + (f"the previous candle is today's {prev['timestamp']:%H:%M}" if same_day
+                                              else "the first candle of the day (a gap over a level is not a breakout)"),
+         same_day),
+    ]
+
+
+def evaluate(rows: Sequence[dict[str, Any]], lookback: int = REGAIN_LOOKBACK, touch: bool = False,
+             breakout: bool = True) -> dict[str, Any]:
     """Every condition of both setups on the last ALPHA row, each with pass/fail, and the signal (or "").
 
-    LONG: the GANN level under the close was REGAINED (a close below it within `lookback` candles, now at or above
+    breakout=True (the rule the bot trades): the GANN level is a breakout line. LONG: this candle closes at or above
+    the level, the previous candle (today's) closed below it, and the four boxes (RSI, ADX, EMA21, EMA50) are green
+    on this same candle. SHORT is the mirror (closes below, the previous one at or above, four boxes red).
+
+    breakout=False (the first version, kept for the replay comparison): LONG: the GANN level under the close was REGAINED (a close below it within `lookback` candles, now at or above
     it), the four boxes (RSI, ADX, EMA21, EMA50) are green, and the previous candle did not already have all of that,
     so this candle completes the setup (whichever came last: the regain or the last box turning green).
     SHORT is the mirror: the level above the close was LOST and the four boxes are red."""
@@ -157,6 +187,9 @@ def evaluate(rows: Sequence[dict[str, Any]], lookback: int = REGAIN_LOOKBACK, to
         levels[side] = level
         if level is None:
             checks[side] = [("No GANN level", False)] * 6
+            continue
+        if breakout:
+            checks[side] = [*breakout_checks(last, prev, level, side), *alpha_boxes(last, side)]
             continue
         # touch=True: a wick through the level counts (low at/below it for LONG, high at/above it for SHORT)
         key = ("low" if up else "high") if touch else "close"
@@ -192,6 +225,11 @@ def stop_hit(side: str, close: float, level: float | None) -> bool:
     if not level:
         return False
     return close < level if side == "LONG" else close > level
+
+
+def max_loss_hit(entry: float, premium: float, qty: int, limit: float = MAX_LOSS_RS) -> bool:
+    """The rupee hard stop: the bought option has fallen by `limit` rupees on the whole quantity."""
+    return premium > 0 and (entry - premium) * qty >= limit
 
 
 def target_hit(side: str, spot: float, target: float) -> bool:
@@ -311,7 +349,7 @@ class GannBuyingBot:
         clock = (candle.timestamp + timedelta(minutes=TIMEFRAME_MIN)).time()
         passed = {name: sum(ok for _, ok in items) for name, items in result["checks"].items()}
         note = (f"{candle.timestamp:%H:%M} candle closed {candle.close:,.2f}, EMA50 {result['ema50'] or 0:,.2f}, "
-                f"GANN {result['level'] or 0:,.0f} ({result['distance'] or 0:.1f} pts): long {passed['LONG']}/4, short {passed['SHORT']}/4")
+                f"GANN {result['level'] or 0:,.0f} ({result['distance'] or 0:.1f} pts): long {passed['LONG']}/6, short {passed['SHORT']}/6")
         if not side:
             self.log(note + ", no trade.")
         elif self.state.legs:
@@ -350,7 +388,8 @@ class GannBuyingBot:
                       "role": leg.role, "symbol": leg.symbol, "side": "BUY", "qty": qty, "price": price,
                       "ltp": ltp(quote), "charges": round(cost, 2), "realized_pnl": round(-cost, 2)})
         self.log(f"BUY {leg.symbol} qty {qty} @ {price:.2f} (NIFTY {spot:,.2f}, {side} at GANN {level:,.0f}): "
-                 f"target NIFTY {target:,.0f}, stop-loss a 5-min close back {'below' if side == 'LONG' else 'above'} {level:,.0f}")
+                 f"target NIFTY {target:,.0f}, stop-loss a 5-min close back {'below' if side == 'LONG' else 'above'} {level:,.0f} "
+                 f"or the option down Rs {MAX_LOSS_RS:,.0f} (at {price - MAX_LOSS_RS / qty:.2f})")
         self.state.save(self.state_path)
 
     def close_trade(self, quote: dict, reason: str) -> None:
@@ -379,6 +418,10 @@ class GannBuyingBot:
             leg.last = premium
         if now_ist().time() >= SQUARE_OFF:
             self.close_trade(quote, "SQUARE_OFF")
+        elif max_loss_hit(leg.entry, premium, leg.qty):
+            self.log(f"{leg.symbol} at {premium:.2f}, down Rs {(leg.entry - premium) * leg.qty:,.0f} "
+                     f"from {leg.entry:.2f}: MAX LOSS Rs {MAX_LOSS_RS:,.0f}.")
+            self.close_trade(quote, "MAX_LOSS")
         elif target_hit(self.state.side, spot, self.state.target):
             self.log(f"NIFTY {spot:,.2f} reached the GANN target {self.state.target:,.0f}: TARGET.")
             self.close_trade(quote, "TARGET")
@@ -412,6 +455,15 @@ class GannBuyingBot:
         self.mark_live(spot)
         self.log(f"END OF DAY: {self.state.trades_today} trades, equity Rs {equity:,.0f} ({row['return_pct']:+.2f}%).")
 
+    def stop_requested(self) -> bool:
+        """The dashboard's Stop button asked this session to end. An open option stays open (Exit closes it)."""
+        flag = self.out / STOP_FILE
+        if not flag.exists():
+            return False
+        flag.unlink(missing_ok=True)
+        self.log("STOPPED from the dashboard. An open position is kept; nothing is checked until the bot runs again.")
+        return True
+
     def run_session(self) -> None:
         today = now_ist().date()
         if today.weekday() >= 5 or now_ist().time() >= MARKET_CLOSE:
@@ -419,8 +471,11 @@ class GannBuyingBot:
             return
         if self.state.day != today.isoformat():
             self.state.day, self.state.trades_today = today.isoformat(), 0
+        (self.out / STOP_FILE).unlink(missing_ok=True)       # an old request must not stop a new session
         self.log("Session started (Gann Buying: NIFTY option buying, paper trading, virtual money, no real orders).")
         while now_ist().time() < MARKET_OPEN:
+            if self.stop_requested():
+                return
             time.sleep(10)
         spot_quote = self.kite.quotes([SPOT_KEY])[SPOT_KEY]
         if str(spot_quote.get("timestamp") or "")[:10] != today.isoformat():
@@ -429,6 +484,10 @@ class GannBuyingBot:
         self.warm_up()
         last_mark, spot = 0.0, 0.0
         while now_ist().time() < MARKET_CLOSE:
+            if self.stop_requested():
+                if spot > 0:
+                    self.mark_live(spot)
+                return
             try:
                 now = now_ist()
                 spot = ltp(self.kite.quotes([SPOT_KEY])[SPOT_KEY])
@@ -481,19 +540,42 @@ def breakout_filters(rows: Sequence[dict[str, Any]], i: int, side: str) -> dict[
     return {"top_third": top_third, "range": expansion, "timing": timing, "opening_range": beyond}
 
 
+REPLAY_LOT = 65                    # NIFTY lot size, for the rupee estimate
+REPLAY_VOL = 0.13                  # implied volatility used to price the past options (Black-76)
+
+
+def weekly_expiry(day: date) -> date:
+    """The contract the bot buys: the nearest NIFTY weekly expiry (Tuesday), the next one on expiry day.
+    Exchange holidays that move an expiry are ignored: this is for the replay estimate only."""
+    ahead = (1 - day.weekday()) % 7 or 7
+    return day + timedelta(days=ahead)
+
+
+def estimate_premium(kind: str, strike: float, spot: float, when: datetime, expiry: date,
+                     vol: float = REPLAY_VOL) -> float:
+    """A past option's price from NIFTY (Black-76, forward = spot). An estimate: no intraday option history exists."""
+    from strategies.delta_calendar.paper_bot import option_price, years_to
+    return max(option_price(spot, strike, years_to(expiry, when), vol, kind), 0.05)
+
+
 def replay(candles: Sequence[Candle], boxes: bool = True, one_per_level: bool = False,
            entry_start: dt_time = ENTRY_START, max_trades: int = MAX_TRADES,
            stop_buffer: float = 0.0, target_frac: float = 1.0, touch: bool = False,
-           near_half: bool = False, filters: Sequence[str] = ()) -> list[dict[str, Any]]:
+           near_half: bool = False, filters: Sequence[str] = (), breakout: bool = True,
+           max_loss_rs: float | None = None, vol: float = REPLAY_VOL) -> list[dict[str, Any]]:
     """The rules on past 5-minute candles, in index points: entry at the signal candle's close, target when a candle's
     high/low reaches the next GANN level, stop on a close back across the entry level, square-off at the 3:10 close.
+    As in the live bot, the candle that exits a trade is also checked for a new entry (a stop-loss close across the
+    level is a breakout the other way). `breakout=False` replays the first version of the entry rule (see evaluate).
     Variants for the backtest: `boxes=False` drops the four ALPHA boxes (GANN regain/loss only); `one_per_level`
     allows one trade per GANN level and side a day (no re-entry after a stop-loss there); `touch` counts a wick
     through the level as the regain/loss; `near_half` enters only in the half of the band nearest the level
     (target farther than the stop-loss); `stop_buffer` needs the
     stop-loss close to be that many points beyond the level; `target_frac` puts the target that fraction of the way
     from the level to the next one (1.0 = the next GANN level, 0.5 = halfway).
-    No intraday option prices exist for the past, so this measures the setup, not the option P&L."""
+    No intraday option prices exist for the past, so this measures the setup in NIFTY points. With `max_loss_rs`, each
+    trade also gets an ESTIMATED option P&L ("rupees", 1 lot of the ATM weekly option priced by Black-76 at `vol`), and
+    the trade is closed as MAX_LOSS when the option, priced at the candle's worst NIFTY price, is down that many rupees."""
     rows = compute_alpha(candles)
     trades: list[dict[str, Any]] = []
     open_trade: dict[str, Any] | None = None
@@ -507,7 +589,25 @@ def replay(candles: Sequence[Candle], boxes: bool = True, one_per_level: bool = 
         if open_trade:
             long = open_trade["side"] == "LONG"
             exit_price = reason = None
-            if (row["high"] >= open_trade["target"]) if long else (row["low"] <= open_trade["target"]):
+            when = stamp + timedelta(minutes=TIMEFRAME_MIN)
+            option = open_trade.get("option")
+            if option:
+                kind, strike, expiry, paid = option["kind"], option["strike"], option["expiry"], option["entry"]
+                floor = paid - max_loss_rs / REPLAY_LOT
+                worst = row["low"] if long else row["high"]
+                if estimate_premium(kind, strike, worst, when, expiry, vol) <= floor:
+                    low, high = sorted((worst, open_trade["entry"]))       # the NIFTY price where the loss hits
+                    for _ in range(40):
+                        mid = (low + high) / 2
+                        below = estimate_premium(kind, strike, mid, when, expiry, vol) <= floor
+                        if below == long:
+                            low = mid
+                        else:
+                            high = mid
+                    exit_price, reason = (low + high) / 2, "MAX_LOSS"
+            if reason:              # the rupee stop first: within one candle the worse outcome is assumed
+                pass
+            elif (row["high"] >= open_trade["target"]) if long else (row["low"] <= open_trade["target"]):
                 exit_price, reason = open_trade["target"], "TARGET"
             elif stop_hit(open_trade["side"], row["close"],
                           open_trade["level"] - stop_buffer if long else open_trade["level"] + stop_buffer):
@@ -516,13 +616,18 @@ def replay(candles: Sequence[Candle], boxes: bool = True, one_per_level: bool = 
                 exit_price, reason = row["close"], "SQUARE_OFF"
             if reason:
                 points = (exit_price - open_trade["entry"]) * (1 if long else -1)
-                trades.append({**open_trade, "exit_time": stamp, "exit": exit_price, "reason": reason, "points": points})
+                closed = {**open_trade, "exit_time": stamp, "exit": exit_price, "reason": reason, "points": points}
+                if option:
+                    sold = (paid - max_loss_rs / REPLAY_LOT if reason == "MAX_LOSS"
+                            else estimate_premium(kind, strike, exit_price, when, expiry, vol))
+                    closed["option"] = {**option, "exit": sold}
+                    closed["rupees"] = (sold - paid) * REPLAY_LOT
+                trades.append(closed)
                 open_trade = None
-                continue
         if open_trade or count >= max_trades or not (entry_start <= close_time <= ENTRY_END) or i < 200:
             continue
         window = rows[max(0, i - REGAIN_LOOKBACK - 1):i + 1]
-        result = evaluate(window, touch=touch)
+        result = evaluate(window, touch=touch, breakout=breakout)
         side = result["signal"]
         if not side and not boxes:         # GANN regain/loss alone: the four boxes ignored
             prev = window[-2]
@@ -546,6 +651,12 @@ def replay(candles: Sequence[Candle], boxes: bool = True, one_per_level: bool = 
                 side = ""
         if side and target is not None and not (one_per_level and (level, side) in used):
             open_trade = {"side": side, "time": stamp, "entry": row["close"], "level": level, "target": target}
+            if max_loss_rs is not None:
+                kind = "CE" if side == "LONG" else "PE"
+                strike = round(row["close"] / 50) * 50
+                expiry = weekly_expiry(stamp.date())
+                paid = estimate_premium(kind, strike, row["close"], stamp + timedelta(minutes=TIMEFRAME_MIN), expiry, vol)
+                open_trade["option"] = {"kind": kind, "strike": strike, "expiry": expiry, "entry": paid}
             used.add((level, side))
             count += 1
     return trades
@@ -580,22 +691,27 @@ def print_replay(days: str = "60d", boxes: bool = True) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     candles = yahoo_candles(now_ist(), days)
-    trades = replay(candles, boxes)
+    trades = replay(candles, boxes, max_loss_rs=MAX_LOSS_RS)
     print(f"Gann Buying replay on {len(candles)} 5-minute NIFTY candles "
-          f"({candles[0].timestamp:%d %b} – {candles[-1].timestamp:%d %b %Y}); NIFTY points, no option prices; "
-          f"ALPHA boxes {'required' if boxes else 'ignored'}.\n")
+          f"({candles[0].timestamp:%d %b} – {candles[-1].timestamp:%d %b %Y}); ALPHA boxes {'required' if boxes else 'ignored'}; "
+          f"{MAX_TRADES} trades a day, Rs {MAX_LOSS_RS:,.0f} max loss a trade.\n"
+          f"Rupees are ESTIMATES: 1 lot ({REPLAY_LOT}) of the ATM weekly option priced by Black-76 at {REPLAY_VOL:.0%} "
+          f"volatility, before charges and spread (no past option prices exist).\n")
     for t in trades:
         print(f"  {t['time']:%d %b %H:%M}  {t['side']:5}  at GANN {t['level']:>7,.0f}  entry {t['entry']:>9,.2f}  "
-              f"target {t['target']:>7,.0f}  -> {t['exit_time']:%H:%M} {t['reason']:10} {t['exit']:>9,.2f}  {t['points']:+8.2f} pts")
+              f"target {t['target']:>7,.0f}  -> {t['exit_time']:%H:%M} {t['reason']:10} {t['exit']:>9,.2f}  "
+              f"{t['points']:+8.2f} pts  Rs {t['rupees']:+7,.0f}")
     if trades:
-        wins = [t for t in trades if t["points"] > 0]
+        wins = [t for t in trades if t["rupees"] > 0]
         total = sum(t["points"] for t in trades)
+        rupees = sum(t["rupees"] for t in trades)
         print(f"\n  {len(trades)} trades, {len(wins)} winners ({len(wins) / len(trades) * 100:.0f}%), "
-              f"total {total:+,.2f} NIFTY points, average {total / len(trades):+.2f}")
-        for reason in ("TARGET", "STOP_LOSS", "SQUARE_OFF"):
+              f"total {total:+,.2f} NIFTY points, about Rs {rupees:+,.0f} ({rupees / len(trades):+,.0f} a trade)")
+        for reason in ("TARGET", "MAX_LOSS", "STOP_LOSS", "SQUARE_OFF"):
             group = [t for t in trades if t["reason"] == reason]
             if group:
-                print(f"    {reason:10} {len(group):3} trades  {sum(t['points'] for t in group):+9.2f} pts")
+                print(f"    {reason:10} {len(group):3} trades  {sum(t['points'] for t in group):+9.2f} pts  "
+                      f"Rs {sum(t['rupees'] for t in group):+9,.0f}")
     else:
         print("  No setups in this period.")
     return 0

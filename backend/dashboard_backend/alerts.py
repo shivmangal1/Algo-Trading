@@ -27,7 +27,7 @@ POLL_SECONDS = 20
 START_CHECK = (dt_time(9, 25), dt_time(9, 40))     # a scheduled bot with no log line today by then has not started
 
 # Lines worth a message; the rest (per-minute marks, decision details) stay in the log.
-IMPORTANT = re.compile(r"\b(OPEN|CLOSE|EXIT ALL|HARD STOP|ROLL #|HEDGE #|HEDGE STOP|STOP|CRASHED|ERROR|SELL|BUY|ENTRY|"
+IMPORTANT = re.compile(r"\b(OPEN|CLOSE|EXIT ALL|HARD STOP|ROLL #|HEDGE #|HEDGE STOP|STOP|HALTED|CRASHED|ERROR|SELL|BUY|ENTRY|"
                        r"Waiting for Zerodha login|NO TRADE|Exited with code)\b")
 NOISE = re.compile(r"^\[[^\]]+\]\s*(LIVE:|DECISION|Entry check|Session started|END OF DAY)")
 
@@ -128,15 +128,42 @@ def start(bot_dirs: dict[str, Path], names: dict[str, str], scheduled: set[str])
     return thread
 
 
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+def telegram_settings() -> tuple[str, str]:
+    """(token, chat id), read from .env each time so a chat id added later works without a restart."""
+    values: dict[str, str] = {}
+    try:
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            name, _, value = line.partition("=")
+            if name.strip() and not name.lstrip().startswith("#"):
+                values[name.strip()] = value.strip()
+    except OSError:
+        pass
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip() or values.get("TELEGRAM_BOT_TOKEN", "")
+    chat = os.getenv("TELEGRAM_CHAT_ID", "").strip() or values.get("TELEGRAM_CHAT_ID", "")
+    return token, chat
+
+
+def notify(text: str) -> bool:
+    """Send one message now (the Advisory page's signals). False when Telegram is not set up or sending failed;
+    it never raises, so a scan is never lost to a network problem."""
+    token, chat = telegram_settings()
+    if not token or not chat:
+        return False
+    try:
+        telegram_sender(token, chat)(text)
+        return True
+    except Exception as exc:
+        print(f"[alerts] Telegram message not sent: {exc}", flush=True)
+        return False
+
+
 if __name__ == "__main__":
     import sys
 
-    root = Path(__file__).resolve().parents[2]
-    for line in (root / ".env").read_text(encoding="utf-8").splitlines() if (root / ".env").exists() else []:
-        name, _, value = line.partition("=")
-        if name.strip() and not name.startswith("#"):
-            os.environ.setdefault(name.strip(), value.strip())
-    token, chat = os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", "")
+    token, chat = telegram_settings()
     if "--test" not in sys.argv:
         print(__doc__)
     elif not token or not chat:

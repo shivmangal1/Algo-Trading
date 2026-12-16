@@ -2,14 +2,14 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { createPortal } from "react-dom";
 import { EquityChart, type EquityPoint } from "../components/EquityChart";
 import { GapRisk } from "../components/GapRisk";
-import { IconChevronLeft, IconLink, IconRefresh } from "../components/icons";
+import { IconChevronLeft, IconExit, IconLink, IconPlay, IconRefresh, IconStop } from "../components/icons";
 import { MonthGrid } from "../components/MonthGrid";
 import { RecordChart } from "../components/RecordChart";
-import { Alert, Overlay, Segmented, Spinner } from "../components/ui";
+import { Alert, ModeBadge, Overlay, Segmented, Spinner } from "../components/ui";
 import { api, postJson } from "../lib/api";
 import { marketNumber, marketSession, money, pnlTone, signedMoney } from "../lib/format";
 import {
-  BOTS, MANUAL_BOTS, account, ago, botStatus, isAlphaBot, dayLabel, isStockRow, legPnl, lots, monthLabel, nextMonday, nextRollover, nextSession, parseIst, prettySymbol, riskLevel,
+  BOTS, MANUAL_BOTS, MODE_PAIRS, account, ago, botStatus, isAlphaBot, isLiveBot, isStraddleTrend, isWeeklyEarning, dayLabel, isStockRow, legPnl, lots, monthLabel, nextMonday, nextRollover, nextSession, parseIst, prettySymbol, riskLevel,
   priceAge, rupees, signedPercent, signedRupees, timeLabel, tradeEvents,
   type BotData, type BotId, type BotRecord, type Leg, type Live, type Status,
 } from "../lib/paperbot";
@@ -56,13 +56,18 @@ function nextStep(id: BotId, data: BotData | undefined): string {
   if (id === "gann-buying") {
     const leg = state?.legs[0];
     return leg ? `Holding bought ${prettySymbol(leg.symbol)} · stop a close across ${marketNumber(state?.level)} · target NIFTY ${marketNumber(state?.target)}`
-      : `Checks every 5-minute candle 9:20 am – 2:45 pm · ${state?.trades_today || 0}/3 trades today`;
+      : `Checks every 5-minute candle 9:20 am – 2:45 pm · ${state?.trades_today || 0}/2 trades today`;
   }
   if (id === "om") {
     return state?.legs.length ? `Holding a ${state.side === "BULL" ? "bull put" : "bear call"} spread · target ${marketNumber(state.target)} / stop ${marketNumber(state.stop)} on its value`
       : `Next trend check ${dayLabel(nextMonday(), true)} 3:15 pm`;
   }
-  if (id === "straddle-trend") {
+  if (isWeeklyEarning(id)) {
+    const held = state?.positions || [];
+    return held.length ? `Holding ${held.map(p => p.name.toLowerCase()).join(", ")} · targets checked every few seconds · time exit the day before expiry`
+      : "Checks the three structures at 3:15 pm on the first weekday it runs each week";
+  }
+  if (isStraddleTrend(id)) {
     if (!state?.legs.length) return "Opens the next iron fly at the next decision time (9:20, 10:00, 12:30, 3:00 pm)";
     return `Holding the ${dayLabel(parseIst(state.expiry || ""))} iron fly · rolls ${state.rolls || 0}/2 · hedges ${state.hedges_used || 0}/2 · next check at the next decision time`;
   }
@@ -287,7 +292,48 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
         </>
       );
     }
-  } else if (id === "straddle-trend") {
+  } else if (isWeeklyEarning(id)) {
+    const legs = state?.legs || [];
+    const held = state?.positions || [];
+    const plan = state?.weekly_plan;
+    const pnlOf = (code: string) => (held.find(p => p.code === code)?.booked || 0)
+      + legs.filter(leg => leg.role.startsWith(`${code}:`)).reduce((sum, leg) => sum + legPnl(leg), 0);
+    if (held.length) {
+      const total = held.reduce((sum, p) => sum + pnlOf(p.code), 0);
+      headline = <>Holding <b>{held.length}</b> of 3 structures. Open P&amp;L <b className={pnlTone(total)}>{signedMoney(total)}</b>.</>;
+      body = (
+        <ul className="we-held">
+          {held.map(p => (
+            <li key={p.code}>
+              <b>{p.name}</b>: {p.note}, expiry {dayLabel(parseIst(p.expiry))}. {p.credit >= 0 ? "Credit" : "Debit"} {marketNumber(Math.abs(p.credit))} pts,
+              target {marketNumber(p.take)} pts, max loss {money(p.max_loss * p.lot)}. P&amp;L <b className={pnlTone(pnlOf(p.code))}>{signedMoney(pnlOf(p.code))}</b>
+            </li>
+          ))}
+        </ul>
+      );
+    } else {
+      headline = <>No structure open. It checks all three at 3:15 pm on the first weekday it runs each week.</>;
+      body = <>Credit spread with the trend, broken-wing put butterfly for a credit, and a double calendar when India VIX is low.</>;
+    }
+    if (plan) {
+      meter = (
+        <>
+          {meter}
+          <div className="ni-checks">
+            <small className="muted">Last entry check {timeLabel(parseIst(plan.time))} · NIFTY {marketNumber(plan.spot)}</small>
+            <div className="ni-cols">
+              {Object.entries(plan.plans).map(([code, p]) => (
+                <ul key={code}>
+                  <li><b>{p.name}: {p.ok ? "ENTRY" : "NO TRADE"}</b></li>
+                  {p.checks.map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}
+                </ul>
+              ))}
+            </div>
+          </div>
+        </>
+      );
+    }
+  } else if (isStraddleTrend(id)) {
     const legs = state?.legs || [];
     const check = state?.last_check;
     if (legs.length) {
@@ -1307,6 +1353,7 @@ const FAMILY: Record<BotId, Family> = {
   trishul: "futures", "future-rollover": "futures", "alpha-green": "stocks", "alpha-green-1m": "stocks",
   "nifty-intraday": "intraday", "gann-buying": "intraday",
   "blaze-butterfly": "options", om: "options", "delta-calendar": "options", "straddle-trend": "options",
+  "straddle-trend-live": "options", "weekly-earning": "options", "weekly-earning-live": "options",
 };
 
 /** The paper account's daily equity as a small line: one series, so no legend; the value beside it carries the number. */
@@ -1377,6 +1424,189 @@ function BotCard({ id, data, record }: { id: BotId; data?: BotData; record?: Bot
   );
 }
 
+// ---------------------------------------------------------------- detail: start / stop / exit
+
+type RunMode = "paper" | "live";
+
+/** What the panel says about each controllable bot: while running, and what Start does when flat. */
+const RUN_NOTES: Partial<Record<BotId, { running: string; flat: string; stopped: string }>> = {
+  "straddle-trend": {
+    running: "Checks at 9:20, 10:00, 12:30 and 3:00 pm; the hard stop every few seconds. Stopping keeps the positions open.",
+    flat: "Start it to open the next iron fly at the next decision time.",
+    stopped: "Nothing watches the hard stop until it runs again.",
+  },
+  "gann-buying": {
+    running: "Checks every 5-minute candle 9:20 am – 2:45 pm; the stop and target every few seconds; square-off at 3:15 pm.",
+    flat: "Start it to watch today's 5-minute candles for a GANN level setup.",
+    stopped: "Nothing watches the stop-loss, the target or the 3:15 pm square-off until it runs again.",
+  },
+};
+RUN_NOTES["straddle-trend-live"] = RUN_NOTES["straddle-trend"];
+RUN_NOTES["weekly-earning"] = {
+  running: "Enters at 3:15 pm once a week; checks each structure's target every few seconds; time exit 3:15 pm the day before expiry. Stopping keeps the positions open.",
+  flat: "Start it to check the three structures at 3:15 pm today (once a week).",
+  stopped: "Nothing watches the targets or the time exit until it runs again.",
+};
+RUN_NOTES["weekly-earning-live"] = RUN_NOTES["weekly-earning"];
+
+/** Can a session started now still trade today? Weekdays until 3:30 pm (before 9:15 the bot waits for the open). */
+function canStartToday(now = new Date()): boolean {
+  const session = marketSession(now);
+  return session.open || session.label === "Pre-open"
+    || (session.label === "Market closed" && Number(now.toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hourCycle: "h23" })) < 9);
+}
+
+/** Start, stop and exit the bot's session, as on the Strategies page. Only for bots the backend can control.
+ *  The Mode switch moves between the strategy's paper page and its live page; each page runs its own bot. */
+function BotControl({ id, data, onChange }: { id: BotId; data?: BotData; onChange: () => void }) {
+  const { confirm, toast, data: dashboard } = useStore();
+  const [busy, setBusy] = useState<"" | "start" | "stop" | "exit" | "clear-halt">("");
+  const [understood, setUnderstood] = useState(false);
+  const process = data?.process;
+  if (!process) return null;
+  const mode: RunMode = process.mode;
+  const live = mode === "live";
+  const pair = MODE_PAIRS[id];
+  const running = process.running;
+  const halt = process.halt;
+  const legs = data?.state?.legs.length || 0;
+  const startable = canStartToday();
+  const since = process.started ? timeLabel(parseIst(process.started)) : "";
+  const nextRun = data?.schedule?.enabled && data.schedule.next_run ? data.schedule.next_run.replace(/:00$/, "") : "";
+  const zerodha = dashboard?.brokers?.find(item => item.broker === "zerodha" && item.initialized);
+  const confirmLive = live ? { confirm: "LIVE" } : {};
+
+  const call = async <T,>(action: "start" | "stop" | "exit" | "clear-halt", body?: object) => {
+    setBusy(action);
+    try {
+      return await postJson<T>(`/api/paper-bot/${id}/${action}`, body);
+    } catch (failure) {
+      toast((failure as Error).message);
+      return null;
+    } finally {
+      setBusy("");
+      onChange();
+    }
+  };
+
+  const start = async () => {
+    if (live && !await confirm({
+      title: "Start LIVE trading with real money?",
+      message: legs
+        ? `The bot takes over the ${legs} open legs and sends REAL Zerodha orders for every roll, hedge and exit.`
+        : "At the next decision time (9:20, 10:00, 12:30 or 3:00 pm) it sends REAL Zerodha orders: it buys a call and a put 1000 points away, then sells the ATM call and put of the first monthly expiry 30+ days away, 1 lot (65) each.",
+      lines: [
+        `Account: ${zerodha?.name || "your Zerodha login"} · NFO · NRML · tag STRADDLETREND`,
+        "Limit at the touch, then market after 10 s. A failed order halts the bot.",
+        "Margin about ₹1 lakh for the iron fly, more with a futures hedge.",
+      ],
+      confirmLabel: "Start live", danger: true,
+    })) return;
+    const result = await call<{ started: boolean }>("start", { mode, ...confirmLive });
+    if (result) toast(`${BOTS[id].short} started${live ? ": REAL orders are on" : " in paper mode"}.`, "success");
+    setUnderstood(false);
+  };
+  const clearHalt = async () => {
+    if (!await confirm({
+      title: "Clear the halt?",
+      message: "Only after checking the NIFTY positions in Kite match the open legs listed on this page. Fix any difference in Kite first. The bot is not started.",
+      confirmLabel: "Positions checked, clear", danger: true,
+    })) return;
+    const result = await call<{ cleared: boolean }>("clear-halt");
+    if (result) toast("Halt cleared. Start the bot when ready.", "success");
+  };
+  const stop = async () => {
+    if (!await confirm({
+      title: `Stop ${BOTS[id].short}?`,
+      message: legs
+        ? `The bot stops watching the market. Its ${legs} open legs stay open. ${RUN_NOTES[id]?.stopped || ""} Use Exit to close them.`
+        : "The bot stops watching the market. Nothing is open.",
+      confirmLabel: "Stop bot", danger: true,
+    })) return;
+    const result = await call<{ stopped: boolean; forced: boolean }>("stop");
+    if (result) toast(result.stopped ? `Stopped${result.forced ? " (forced)" : ""}. Open positions were kept.` : "The bot was not running.", "success");
+  };
+  const exit = async () => {
+    if (!await confirm({
+      title: live ? `Close all ${legs} legs with REAL orders?` : `Exit ${BOTS[id].short}?`,
+      message: live
+        ? `Stops the bot, then sends REAL Zerodha orders to close every open leg now (sold legs bought back first). It opens a new position only when it is started again.`
+        : `Stops the bot, then closes all ${legs} open legs at live prices (paper fills, charges included). It opens a new position only when it is started again.`,
+      confirmLabel: live ? "Stop and close with real orders" : "Stop and close all", danger: true,
+    })) return;
+    const result = await call<{ ok: boolean; closed: number; pnl: number }>("exit", confirmLive);
+    if (result) toast(`Closed ${result.closed} legs · booked ${signedMoney(result.pnl)}. The bot is stopped.`, "success");
+  };
+
+  const summary = halt ? <>HALTED{halt.time ? ` since ${timeLabel(parseIst(halt.time))}` : ""}</>
+    : running ? <>Running {live ? "LIVE with real orders" : "in paper mode"}{since ? ` since ${since}` : ""}</>
+    : legs ? <>Stopped with {legs} legs open</> : <>Stopped · nothing open</>;
+  const notes = RUN_NOTES[id];
+  const autoStart = live ? " Live has no auto-start: start it every trading day."
+    : nextRun ? ` Auto-start: ${nextRun}.` : " No auto-start: start it every trading day, or create the 9:00 auto-start under Technical details.";
+  const detail = halt ? halt.reason
+    : running ? notes?.running || "Stopping keeps the positions open."
+    : legs ? `${notes?.stopped || ""}${autoStart}`
+    : `${startable ? notes?.flat || "" : "Market closed for today."}${autoStart}`;
+  const blocked = running ? "Already running" : halt ? "Halted: clear the halt first" : !startable ? "The market is closed for today"
+    : live && !zerodha ? "Log in to Zerodha first" : live && !understood ? "Tick the box above first" : "";
+
+  return (
+    <div className={`card strategy bot-control${running ? " running" : ""}${live ? " live" : ""}`} role="group" aria-label={`Run ${BOTS[id].short}`}>
+      <div className="head">
+        <div className="title">
+          <span className="glyph" aria-hidden="true">{BOTS[id].mark}</span>
+          <div><h3>Run this bot</h3><small>{BOTS[id].market} · NFO options and futures{live ? " · REAL orders" : " · virtual money"}</small></div>
+        </div>
+        <span className={`badge ${halt ? "bad" : running ? "good" : ""}`}>{running ? <span className="dot good pulse" /> : null}{halt ? "halted" : running ? "running" : "stopped"}</span>
+      </div>
+      <div className="facts">
+        <div>
+          <span>Mode</span>
+          <span title={pair ? undefined : "No live (real-order) version of this bot yet"}>
+            <Segmented label="Trading mode" value={mode} disabled={busy !== ""} className="bot-mode"
+              onChange={next => { if (pair && next !== mode) location.hash = `#/paperbot/${pair[next]}`; }}
+              options={[{ value: "paper", label: "Paper" }, { value: "live", label: "Live", disabled: !pair }]} />
+          </span>
+        </div>
+        <div><span>{live ? "Orders on" : "Prices from"}</span><strong>{live ? <ModeBadge live>Zerodha{zerodha ? ` · ${zerodha.name}` : ""}</ModeBadge> : "Zerodha"}</strong></div>
+        <div><span>Open legs</span><strong className="num">{legs}</strong></div>
+      </div>
+      {halt ? (
+        <Alert>
+          <b>Halted after an order problem.</b> {halt.reason}. Compare the NIFTY positions in Kite with the open legs below and fix any
+          difference in Kite. Then clear the halt.
+          <div style={{ marginTop: 8 }}>
+            <button type="button" className="btn sm danger-ghost" disabled={busy !== ""} onClick={clearHalt}>
+              {busy === "clear-halt" ? <Spinner /> : null}Positions checked: clear the halt
+            </button>
+          </div>
+        </Alert>
+      ) : null}
+      {live && !running && !halt ? (
+        <label className="bot-ack">
+          <input type="checkbox" checked={understood} onChange={event => setUnderstood(event.target.checked)} />
+          <span>I understand this sends <b>real orders</b> on my Zerodha account and can lose real money
+            (worst backtest drop ₹37,128; a gap open can pass the ₹40,000 hard stop).</span>
+        </label>
+      ) : null}
+      <div className={`summary${halt ? " error" : ""}`}><strong>{summary}</strong><span>{detail}</span></div>
+      <div className="actions">
+        <button type="button" className={`btn grow ${live ? "danger" : "primary"}`} onClick={start}
+          disabled={Boolean(blocked) || busy !== "" || !process.supported} title={blocked || undefined}>
+          {busy === "start" ? <Spinner /> : <IconPlay size={16} />}Start {live ? "live" : "paper"}
+        </button>
+        <button type="button" className="btn danger-ghost" disabled={!legs || busy !== ""} onClick={exit}>
+          {busy === "exit" ? <Spinner /> : <IconExit size={16} />}Exit
+        </button>
+        <button type="button" className="btn danger-ghost" disabled={!running || busy !== ""} onClick={stop}>
+          {busy === "stop" ? <Spinner /> : <IconStop size={16} />}Stop
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- detail: profile header
 
 function Metric({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "good" | "bad" }) {
@@ -1389,7 +1619,7 @@ function Metric({ label, value, sub, tone }: { label: string; value: ReactNode; 
   );
 }
 
-function Profile({ id, data, record }: { id: BotId; data?: BotData; record?: BotRecord }) {
+function Profile({ id, data, record, onChange }: { id: BotId; data?: BotData; record?: BotRecord; onChange: () => void }) {
   const bot = BOTS[id];
   const periods = record?.periods;
   const ratio = periods?.avg_win && periods.avg_loss ? periods.avg_win / Math.abs(periods.avg_loss) : null;
@@ -1399,13 +1629,14 @@ function Profile({ id, data, record }: { id: BotId; data?: BotData; record?: Bot
         <span className="bc-mark lg" aria-hidden="true">{bot.mark}</span>
         <div className="bd-title">
           <h1>{bot.name}</h1>
-          <p>{bot.kind} · virtual money on live {bot.market} prices</p>
+          <p>{bot.kind} · {isLiveBot(id) ? <ModeBadge live>REAL orders on Zerodha</ModeBadge> : `virtual money on live ${bot.market} prices`}</p>
         </div>
-        <div className="bc-capital"><small>Paper capital</small><b className="num">{rupees(bot.capital)}</b></div>
+        <div className="bc-capital"><small>{isLiveBot(id) ? "Capital for returns" : "Paper capital"}</small><b className="num">{rupees(bot.capital)}</b></div>
       </div>
       <Tags id={id} record={record} data={data} />
       <p className="bd-desc">{bot.description}</p>
-      <DeployDock id={id} record={record} />
+      <BotControl id={id} data={data} onChange={onChange} />
+      {isLiveBot(id) ? null : <DeployDock id={id} record={record} />}
       {record?.available ? (
         <>
           <div className="bd-metrics">
@@ -1424,7 +1655,10 @@ function Profile({ id, data, record }: { id: BotId; data?: BotData; record?: Bot
       ) : null}
       <p className="bd-disclaimer">
         <b>About these numbers.</b> Figures before paper trading come from {bot.backtestNote}.
-        Paper trading uses live prices and virtual money; no real orders are placed. Past results do not predict future returns.
+        {isLiveBot(id)
+          ? "This account places REAL orders; its P&L uses the actual fill prices with estimated charges (your contract note is exact). "
+          : "Paper trading uses live prices and virtual money; no real orders are placed. "}
+        Past results do not predict future returns.
       </p>
     </section>
   );
@@ -1505,6 +1739,9 @@ const SHAPES: Record<BotId, { good: number[]; bad: number[] }> = {
   "delta-calendar": { good: [50, 53, 49, 52, 47, 50, 46, 51, 48, 52, 49, 50, 48], bad: [52, 50, 54, 48, 40, 34, 28, 30, 24, 20, 16, 18, 12] },
   om: { good: [22, 26, 25, 31, 34, 33, 40, 44, 43, 50, 55, 54, 62], bad: [60, 52, 45, 38, 30, 26, 34, 48, 62, 70, 58, 46, 52] },
   "straddle-trend": { good: [50, 52, 49, 51, 48, 50, 47, 49, 46, 48, 45, 47, 44], bad: [50, 46, 52, 40, 54, 36, 30, 46, 28, 44, 22, 40, 30] },
+  "straddle-trend-live": { good: [50, 52, 49, 51, 48, 50, 47, 49, 46, 48, 45, 47, 44], bad: [50, 46, 52, 40, 54, 36, 30, 46, 28, 44, 22, 40, 30] },
+  "weekly-earning": { good: [50, 49, 51, 50, 48, 50, 49, 51, 50, 49, 50, 48, 50], bad: [50, 48, 44, 38, 30, 22, 16, 20, 26, 22, 18, 14, 12] },
+  "weekly-earning-live": { good: [50, 49, 51, 50, 48, 50, 49, 51, 50, 49, 50, 48, 50], bad: [50, 48, 44, 38, 30, 22, 16, 20, 26, 22, 18, 14, 12] },
   "gann-buying": { good: [34, 30, 28, 33, 32, 38, 44, 50, 56, 61, 66, 70, 74], bad: [44, 40, 47, 42, 48, 41, 47, 42, 49, 43, 48, 42, 46] },
 };
 
@@ -1619,7 +1856,7 @@ export function PaperBotPage() {
     .filter(([value, , count]) => count > 0 || value === "attention");
   const shown = IDS.filter(id => inFilter(id, filter));
 
-  const totals = IDS.filter(id => id !== "alpha-green-1m").reduce((sum, id) => {   // the test account is not real capital
+  const totals = IDS.filter(id => id !== "alpha-green-1m" && !isLiveBot(id)).reduce((sum, id) => {   // virtual money only: no test or live account
     const value = account(id, all[id]);
     return { capital: sum.capital + value.capital, change: sum.change + value.change };
   }, { capital: 0, change: 0 });
@@ -1631,11 +1868,11 @@ export function PaperBotPage() {
       <>
         <a className="bd-back" href="#/paperbot"><IconChevronLeft size={16} />All paper bots</a>
         {error ? <Alert>{error}</Alert> : null}
-        <Profile id={selected} data={data} record={record} />
+        <Profile id={selected} data={data} record={record} onChange={() => void load()} />
         <nav className="bd-tabs" role="tablist" aria-label="Bot sections">
           <a role="tab" aria-selected={tab === "strategy"} href={`#/paperbot/${selected}`}>Strategy &amp; record</a>
           <a role="tab" aria-selected={tab === "live"} href={`#/paperbot/${selected}/live`}>
-            Paper account {data ? <StatusPill status={botStatus(data)} /> : null}
+            {isLiveBot(selected) ? "Live account" : "Paper account"} {data ? <StatusPill status={botStatus(data)} /> : null}
           </a>
         </nav>
         {tab === "strategy" ? (
