@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { BOTS, ago, parseIst, type BotId } from "../lib/paperbot";
-import { signedMoney } from "../lib/format";
+import { BOTS, ago, parseIst, signedRupees as signedMoney, type BotId } from "../lib/paperbot";
 
 interface BotRisk { bot: BotId; legs: number; priced: string; unread_vol: number; pnl: Record<string, number>; delta_per_point: number }
 interface Risk { spot: number; spot_time: string; scenarios: number[]; total: Record<string, number>; delta_per_point: number; bots: BotRisk[] }
@@ -15,6 +14,8 @@ export function GapRisk({ refresh }: { refresh: number }) {
   const [error, setError] = useState("");
   const [hover, setHover] = useState<number | null>(null);
   const [table, setTable] = useState(false);
+  const [open, setOpen] = useState(() => localStorage.getItem("gap-risk-open") === "1");
+  const toggle = () => setOpen(value => { localStorage.setItem("gap-risk-open", value ? "0" : "1"); return !value; });
 
   useEffect(() => {
     api<Risk>("/api/paper-bots/risk", { cache: "no-store" }).then(value => { setRisk(value); setError(""); })
@@ -37,6 +38,23 @@ export function GapRisk({ refresh }: { refresh: number }) {
   const focusValue = values[focus];
   const both = values[0] < 0 && values[values.length - 1] < 0;
   const delta = risk.delta_per_point;
+  const shape = both ? "Loses both ways" : values[0] < values[values.length - 1] ? "Long NIFTY" : "Short NIFTY";
+
+  if (!open) {
+    return (
+      <section className="card gr gr-folded" aria-label="NIFTY gap risk">
+        <button type="button" className="gr-fold" aria-expanded={false} onClick={toggle}>
+          <span className="gr-fold-title">If NIFTY gaps overnight</span>
+          <span className="gr-fold-facts">
+            <span>Worst of ±3% <b className={`num ${values[worstIndex] < 0 ? "negative" : "positive"}`}>{signedMoney(values[worstIndex])}</b> at NIFTY {gapLabel(risk.scenarios[worstIndex])}</span>
+            <span>{shape}</span>
+            <span><b className="num">{signedMoney(delta)}</b> per point</span>
+          </span>
+          <span className="gr-fold-more">Details</span>
+        </button>
+      </section>
+    );
+  }
 
   return (
     <section className="card gr" aria-label="NIFTY gap risk">
@@ -45,12 +63,15 @@ export function GapRisk({ refresh }: { refresh: number }) {
           <h2>If NIFTY gaps overnight</h2>
           <p>All {risk.bots.length} bots with NIFTY options or futures, together. NIFTY {risk.spot.toLocaleString("en-IN", { maximumFractionDigits: 2 })} · prices {ago(parseIst(risk.spot_time))}.</p>
         </div>
-        <button type="button" className="btn ghost sm" aria-pressed={table} onClick={() => setTable(value => !value)}>{table ? "Chart" : "By bot"}</button>
+        <div className="gr-actions">
+          <button type="button" className="btn ghost sm" aria-pressed={table} onClick={() => setTable(value => !value)}>{table ? "Chart" : "By bot"}</button>
+          <button type="button" className="btn ghost sm" aria-expanded onClick={toggle}>Hide</button>
+        </div>
       </div>
       <div className="gr-tiles">
         <div><small>Worst of ±3%</small><b className="num negative">{signedMoney(values[worstIndex])}</b><span>NIFTY {gapLabel(risk.scenarios[worstIndex])}</span></div>
         <div><small>Net exposure</small><b className="num">{signedMoney(delta)}</b><span>per NIFTY point ({delta >= 0 ? "gains when NIFTY rises" : "gains when NIFTY falls"})</span></div>
-        <div><small>Shape</small><b>{both ? "Loses both ways" : values[0] < values[values.length - 1] ? "Long NIFTY" : "Short NIFTY"}</b><span>{both ? "short options: big moves hurt in either direction" : "one direction carries the risk"}</span></div>
+        <div><small>Shape</small><b>{shape}</b><span>{both ? "short options: big moves hurt in either direction" : "one direction carries the risk"}</span></div>
       </div>
       {table ? (
         <div className="table-wrap">

@@ -95,37 +95,157 @@ function nextStep(id: BotId, data: BotData | undefined): string {
 
 // ---------------------------------------------------------------- top of page
 
-function Readiness({ all }: { all: Partial<Record<BotId, BotData>> }) {
+// ---------------------------------------------------------------- overview: control room
+
+/** The bot's status for the overview: a halt first, then a running session, then the usual status. */
+function rowStatus(data?: BotData): Status | null {
+  if (!data) return null;
+  const process = data.process;
+  if (process?.halt) return { tone: "bad", label: "Halted", detail: `${process.halt.reason}. Check Kite, then clear the halt on the bot's page.` };
+  const status = botStatus(data);
+  if (process?.running && status.tone !== "good") {
+    return { tone: "good", label: process.mode === "live" ? "Running LIVE" : "Running", pulse: true,
+      detail: `Session running${process.started ? ` since ${timeLabel(parseIst(process.started))}` : ""}; it trades in market hours.` };
+  }
+  return status;
+}
+
+const isRunningNow = (data?: BotData) => Boolean(data?.process?.running) || rowStatus(data)?.tone === "good";
+
+/** Today's P&L: equity now minus the equity at the last close before today (the account's daily.csv). */
+function todayPnl(id: BotId, data?: BotData): number | null {
+  if (!data) return null;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const acct = account(id, data);
+  const before = [...(data.daily || [])].reverse().find(row => (row.date || "").slice(0, 10) < today);
+  const base = before ? Number(before.equity) : acct.capital;
+  return Number.isFinite(base) ? acct.equity - base : null;
+}
+
+/** One line of the summary strip. */
+function Tile({ tone, pulse, title, sub, children }: { tone?: "good" | "bad" | "warn" | ""; pulse?: boolean; title: ReactNode; sub: ReactNode; children?: ReactNode }) {
+  return (
+    <div className={`cr-tile${tone ? ` ${tone}` : ""}`}>
+      <span className={`dot${tone === "good" ? " good" : tone === "bad" ? " bad" : ""}${tone === "warn" ? " warn" : ""}${pulse ? " pulse" : ""}`} />
+      <div><strong>{title}</strong><small>{sub}</small></div>
+      {children}
+    </div>
+  );
+}
+
+/** Before and during the session: login, market, what is running, what is open, what needs a look, auto-start. */
+function Readiness({ all, onAttention }: { all: Partial<Record<BotId, BotData>>; onAttention: () => void }) {
   const { data, brokerId, openDialog } = useStore();
   const broker = data?.brokers?.find(item => item.id === brokerId) || data?.brokers?.find(item => item.broker === "zerodha");
   const session = marketSession();
   const auto = IDS.filter(id => !MANUAL_BOTS.includes(id));    // bots started by hand have no task
   const scheduled = auto.filter(id => all[id]?.schedule?.enabled).length;
   const supported = auto.some(id => all[id]?.schedule?.supported);
+  const paper = IDS.filter(id => !isLiveBot(id));
+  const running = paper.filter(id => isRunningNow(all[id])).length;
+  const holding = IDS.filter(id => (all[id]?.state?.legs.length || 0) > 0);
+  const legs = holding.reduce((sum, id) => sum + (all[id]?.state?.legs.length || 0), 0);
+  const attention = IDS.filter(id => { const s = rowStatus(all[id]); return s?.tone === "bad" || s?.tone === "warn"; });
   return (
-    <section className="card pb-ready" aria-label="Before the market opens">
-      <div className="pb-ready-item">
-        <span className={`dot ${broker?.initialized ? "good" : "bad"}`} />
-        <div>
-          <strong>{broker?.initialized ? "Zerodha connected" : "Zerodha login needed"}</strong>
-          <small>{broker?.initialized ? "The bots read live prices through this login." : "Log in every morning before 9:30, or the bots wait."}</small>
-        </div>
+    <section className="card cr-strip" aria-label="Status of the bots">
+      <Tile tone={broker?.initialized ? "good" : "bad"} title={broker?.initialized ? "Zerodha connected" : "Zerodha login needed"}
+        sub={broker?.initialized ? "Live prices through this login" : "Log in before 9:30 or the bots wait"}>
         {!broker?.initialized ? (
           <button type="button" className="btn primary sm" onClick={() => openDialog({ kind: "broker", broker: "zerodha" })}><IconLink size={15} />Log in</button>
         ) : null}
-      </div>
-      <div className="pb-ready-item">
-        <span className={`dot ${session.open ? "good pulse" : ""}`} />
-        <div><strong>{session.label}</strong><small>NSE trades 9:15 am – 3:30 pm on weekdays.</small></div>
-      </div>
-      <div className="pb-ready-item">
-        <span className={`dot ${!supported ? "" : scheduled === auto.length ? "good" : "bad"}`} />
-        <div>
-          <strong>{!supported ? "Auto-start: Windows only" : `Auto-start ${scheduled}/${auto.length} bots`}</strong>
-          <small>Each bot starts itself at 9:00 on weekdays. Keep this PC switched on.</small>
-        </div>
-      </div>
+      </Tile>
+      <Tile tone={session.open ? "good" : ""} pulse={session.open} title={session.label} sub="NSE 9:15 am – 3:30 pm, weekdays" />
+      <Tile tone={running ? "good" : ""} pulse={running > 0 && session.open} title={<>Running <span className="num">{running}/{paper.length}</span></>}
+        sub={running ? "paper bots watching the market" : "no paper bot is running now"} />
+      <Tile title={<>Open <span className="num">{legs}</span> legs</>} sub={holding.length ? `in ${holding.length} bot${holding.length > 1 ? "s" : ""}` : "every bot is flat"} />
+      <Tile tone={attention.length ? "warn" : "good"} title={attention.length ? `${attention.length} need${attention.length > 1 ? "" : "s"} a look` : "All clear"}
+        sub={attention.length ? attention.map(id => BOTS[id].short).join(", ") : "no warning on any bot"}>
+        {attention.length ? <button type="button" className="btn ghost sm" onClick={onAttention}>Show</button> : null}
+      </Tile>
+      <Tile tone={!supported ? "" : scheduled === auto.length ? "good" : "bad"} title={!supported ? "Auto-start: Windows only" : <>Auto-start <span className="num">{scheduled}/{auto.length}</span></>}
+        sub="9:00 on weekdays · keep the PC on" />
     </section>
+  );
+}
+
+/** Start or stop a paper bot from its row. Live bots are started from their page (it asks for a confirmation). */
+function RowAction({ id, data, onChange }: { id: BotId; data?: BotData; onChange: () => void }) {
+  const { confirm, toast } = useStore();
+  const [busy, setBusy] = useState(false);
+  const process = data?.process;
+  if (!process || !process.supported) return <a className="btn sm ghost" href={`#/paperbot/${id}/live`}>Open</a>;
+  if (process.mode === "live" || process.halt) {
+    return <a className={`btn sm ${process.halt ? "danger-ghost" : "ghost"}`} href={`#/paperbot/${id}`}>{process.halt ? "Check" : "Manage"}</a>;
+  }
+  const legs = data?.state?.legs.length || 0;
+  const act = async (action: "start" | "stop") => {
+    if (action === "stop" && !await confirm({
+      title: `Stop ${BOTS[id].short}?`,
+      message: legs ? `It stops watching the market. Its ${legs} open legs stay open. ${RUN_NOTES[id]?.stopped || ""}` : "It stops watching the market. Nothing is open.",
+      confirmLabel: "Stop bot", danger: true,
+    })) return;
+    setBusy(true);
+    try {
+      await postJson(`/api/paper-bot/${id}/${action}`, action === "start" ? { mode: "paper" } : undefined);
+      toast(action === "start" ? `${BOTS[id].short} started in paper mode.` : `${BOTS[id].short} stopped. Open positions were kept.`, "success");
+    } catch (failure) {
+      toast((failure as Error).message);
+    } finally {
+      setBusy(false);
+      onChange();
+    }
+  };
+  if (process.running) {
+    return <button type="button" className="btn sm danger-ghost" disabled={busy} onClick={() => void act("stop")}>{busy ? <Spinner /> : <IconStop size={14} />}Stop</button>;
+  }
+  const startable = canStartToday();
+  return (
+    <button type="button" className="btn sm primary" disabled={busy || !startable} title={startable ? undefined : "The market is closed for today"}
+      onClick={() => void act("start")}>{busy ? <Spinner /> : <IconPlay size={14} />}Start</button>
+  );
+}
+
+/** One row per bot: what it is, its status, today's and total P&L, what is open, what it does next. */
+function BotTable({ ids, all, onChange, live = false }: { ids: BotId[]; all: Partial<Record<BotId, BotData>>; onChange: () => void; live?: boolean }) {
+  return (
+    <div className="table-wrap">
+      <table className="data cr-table">
+        <thead>
+          <tr>
+            <th>{live ? "Live account" : "Bot"}</th><th>Status</th><th className="numeric">Today</th><th className="numeric">Total P&amp;L</th>
+            <th className="numeric">Open</th><th className="cr-next-head">Next</th><th aria-label="Action" />
+          </tr>
+        </thead>
+        <tbody>
+          {ids.map(id => {
+            const bot = BOTS[id];
+            const data = all[id];
+            const status = rowStatus(data);
+            const acct = account(id, data);
+            const today = todayPnl(id, data);
+            const legs = data?.state?.legs.length || 0;
+            return (
+              <tr key={id} className={`cr-row fam-${FAMILY[id]}`}>
+                <td>
+                  <a className="cr-bot" href={`#/paperbot/${id}`}>
+                    <span className="bc-mark" aria-hidden="true">{bot.mark}</span>
+                    <span><b>{bot.short}</b><small>{bot.style}</small></span>
+                  </a>
+                </td>
+                <td>{status ? <span title={status.detail}><StatusPill status={status} /></span> : <Spinner />}</td>
+                <td className={`numeric num ${pnlTone(today ?? 0)}`}>{data && today != null ? signedRupees(today) : "—"}</td>
+                <td className="numeric">
+                  {data ? <><b className={`num ${pnlTone(acct.change)}`}>{signedRupees(acct.change)}</b><small className="cr-sub">{signedPercent(acct.returnPct, 2)}</small></> : "—"}
+                </td>
+                <td className="numeric num">{legs ? `${legs} leg${legs > 1 ? "s" : ""}` : <span className="muted">flat</span>}</td>
+                <td className="cr-next"><span title={nextStep(id, data)}>{nextStep(id, data)}</span></td>
+                <td className="cr-act"><RowAction id={id} data={data} onChange={onChange} /></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -1449,6 +1569,20 @@ RUN_NOTES["weekly-earning"] = {
 };
 RUN_NOTES["weekly-earning-live"] = RUN_NOTES["weekly-earning"];
 
+/** What each live account's Start confirmation says: its first orders, its order tag, margin and risk. */
+const LIVE_TEXT: Partial<Record<BotId, { entry: string; tag: string; margin: string; risk: string }>> = {
+  "straddle-trend-live": {
+    entry: "At the next decision time (9:20, 10:00, 12:30 or 3:00 pm) it sends REAL Zerodha orders: it buys a call and a put 1000 points away, then sells the ATM call and put of the first monthly expiry 30+ days away, 1 lot (65) each.",
+    tag: "STRADDLETREND", margin: "Margin about ₹1 lakh for the iron fly, more with a futures hedge.",
+    risk: "worst backtest drop ₹37,128; a gap open can pass the ₹40,000 hard stop",
+  },
+  "weekly-earning-live": {
+    entry: "At 3:15 pm on the first weekday it runs this week it sends REAL Zerodha orders for up to three structures, 1 lot each: a credit spread, a broken-wing put butterfly and a double calendar (bought legs first).",
+    tag: "WEEKLYEARN", margin: "Each structure opens only if Zerodha's margin for it fits your free margin; otherwise it is skipped for the week.",
+    risk: "the backtest lost ₹70,749 over 2.5 years; one credit spread can lose about ₹30,000, and there is no stop-loss",
+  },
+};
+
 /** Can a session started now still trade today? Weekdays until 3:30 pm (before 9:15 the bot waits for the open). */
 function canStartToday(now = new Date()): boolean {
   const session = marketSession(now);
@@ -1489,16 +1623,15 @@ function BotControl({ id, data, onChange }: { id: BotId; data?: BotData; onChang
     }
   };
 
+  const text = LIVE_TEXT[id];
   const start = async () => {
     if (live && !await confirm({
       title: "Start LIVE trading with real money?",
-      message: legs
-        ? `The bot takes over the ${legs} open legs and sends REAL Zerodha orders for every roll, hedge and exit.`
-        : "At the next decision time (9:20, 10:00, 12:30 or 3:00 pm) it sends REAL Zerodha orders: it buys a call and a put 1000 points away, then sells the ATM call and put of the first monthly expiry 30+ days away, 1 lot (65) each.",
+      message: legs ? `The bot takes over the ${legs} open legs and sends REAL Zerodha orders for every change and exit.` : text?.entry || "",
       lines: [
-        `Account: ${zerodha?.name || "your Zerodha login"} · NFO · NRML · tag STRADDLETREND`,
+        `Account: ${zerodha?.name || "your Zerodha login"} · NFO · NRML · tag ${text?.tag || ""}`,
         "Limit at the touch, then market after 10 s. A failed order halts the bot.",
-        "Margin about ₹1 lakh for the iron fly, more with a futures hedge.",
+        text?.margin || "",
       ],
       confirmLabel: "Start live", danger: true,
     })) return;
@@ -1587,7 +1720,7 @@ function BotControl({ id, data, onChange }: { id: BotId; data?: BotData; onChang
         <label className="bot-ack">
           <input type="checkbox" checked={understood} onChange={event => setUnderstood(event.target.checked)} />
           <span>I understand this sends <b>real orders</b> on my Zerodha account and can lose real money
-            (worst backtest drop ₹37,128; a gap open can pass the ₹40,000 hard stop).</span>
+            ({text?.risk}).</span>
         </label>
       ) : null}
       <div className={`summary${halt ? " error" : ""}`}><strong>{summary}</strong><span>{detail}</span></div>
@@ -1849,17 +1982,21 @@ export function PaperBotPage() {
   }, []);
 
   const [filter, setFilter] = useState<"all" | Family | "attention">("all");
-  const attention = (id: BotId) => { const s = all[id] ? botStatus(all[id]!) : null; return s?.tone === "bad" || s?.tone === "warn"; };
+  const attention = (id: BotId) => { const s = rowStatus(all[id]); return s?.tone === "bad" || s?.tone === "warn"; };
   const inFilter = (id: BotId, value: typeof filter) => value === "all" || (value === "attention" ? attention(id) : FAMILY[id] === value);
+  const paperIds = IDS.filter(id => !isLiveBot(id));
+  const liveIds = IDS.filter(id => isLiveBot(id));
   const filters = ([["all", "All"], ...(Object.keys(FAMILIES) as Family[]).map(key => [key, FAMILIES[key].filter]), ["attention", "Needs attention"]] as [typeof filter, string][])
-    .map(([value, label]) => [value, label, IDS.filter(id => inFilter(id, value)).length] as const)
+    .map(([value, label]) => [value, label, paperIds.filter(id => inFilter(id, value)).length] as const)
     .filter(([value, , count]) => count > 0 || value === "attention");
-  const shown = IDS.filter(id => inFilter(id, filter));
+  const shown = paperIds.filter(id => inFilter(id, filter));
+  const [view, setView] = useState<"rows" | "cards">(() => (localStorage.getItem("pb-view") === "cards" ? "cards" : "rows"));
+  const changeView = (next: "rows" | "cards") => { setView(next); localStorage.setItem("pb-view", next); };
 
-  const totals = IDS.filter(id => id !== "alpha-green-1m" && !isLiveBot(id)).reduce((sum, id) => {   // virtual money only: no test or live account
+  const totals = paperIds.filter(id => id !== "alpha-green-1m").reduce((sum, id) => {   // virtual money only: no test or live account
     const value = account(id, all[id]);
-    return { capital: sum.capital + value.capital, change: sum.change + value.change };
-  }, { capital: 0, change: 0 });
+    return { capital: sum.capital + value.capital, change: sum.change + value.change, today: sum.today + (todayPnl(id, all[id]) || 0) };
+  }, { capital: 0, change: 0, today: 0 });
 
   if (selected) {
     const data = all[selected];
@@ -1912,16 +2049,22 @@ export function PaperBotPage() {
 
   return (
     <>
-      <div className="page-head">
+      <div className="page-head cr-head">
         <div>
-          <p className="eyebrow">Swing trading · virtual money</p>
-          <h1>Paper bots <span className="muted">({IDS.length})</span></h1>
-          <p>NIFTY and stock swing strategies that trade on their own with live prices. No real orders are ever placed.</p>
+          <p className="eyebrow">Control room · virtual money</p>
+          <h1>Paper bots <span className="muted">({paperIds.length})</span></h1>
+          <p>NIFTY and stock strategies that trade on their own with live prices. Paper bots place no real orders; live accounts are listed apart.</p>
         </div>
-        <div className="pb-total">
-          <small>All bots together</small>
-          <b className={`num ${pnlTone(totals.change)}`}>{signedMoney(totals.change)}</b>
-          <small>on {money(totals.capital)} · {percent(totals.capital ? totals.change / totals.capital * 100 : 0)}</small>
+        <div className="cr-totals">
+          <div>
+            <small>Today</small>
+            <b className={`num ${pnlTone(totals.today)}`}>{signedRupees(totals.today)}</b>
+          </div>
+          <div>
+            <small>All paper bots</small>
+            <b className={`num ${pnlTone(totals.change)}`}>{signedRupees(totals.change)}</b>
+            <small>on {rupees(totals.capital)} · {percent(totals.capital ? totals.change / totals.capital * 100 : 0)}</small>
+          </div>
           <button type="button" className="btn ghost sm" onClick={() => void load()} disabled={loading} aria-label="Refresh">
             {loading ? <Spinner /> : <IconRefresh size={15} />}
           </button>
@@ -1930,20 +2073,33 @@ export function PaperBotPage() {
 
       {error ? <Alert>{error}</Alert> : null}
 
-      <Readiness all={all} />
+      <Readiness all={all} onAttention={() => { changeView("rows"); setFilter("attention"); }} />
 
       <GapRisk refresh={refreshes} />
 
-      <div className="bc-filter">
-        <Segmented label="Show bots" value={filter} onChange={setFilter} options={filters.map(([value, label, count]) => ({
-          value, label: <>{label} <span className="bc-count">{count}</span></>,
-        }))} />
-      </div>
+      <section className="card cr-section" aria-label="Paper bots">
+        <div className="cr-section-head">
+          <div><h2>Paper bots</h2><small>Virtual money · click a bot for its record, rules and positions</small></div>
+          <div className="cr-tools">
+            <Segmented label="Show bots" value={filter} onChange={setFilter} options={filters.map(([value, label, count]) => ({
+              value, label: <>{label} <span className="bc-count">{count}</span></>,
+            }))} />
+            <Segmented label="View" value={view} onChange={changeView} options={[{ value: "rows", label: "Rows" }, { value: "cards", label: "Cards" }]} />
+          </div>
+        </div>
+        {!shown.length ? <div className="empty"><span>No bot needs attention right now.</span></div>
+          : view === "rows" ? <BotTable ids={shown} all={all} onChange={() => void load()} />
+          : <div className="bc-grid cr-cards">{shown.map(id => <BotCard key={id} id={id} data={all[id]} record={records[id]} />)}</div>}
+      </section>
 
-      <div className="bc-grid">
-        {shown.map(id => <BotCard key={id} id={id} data={all[id]} record={records[id]} />)}
-        {!shown.length ? <section className="card"><div className="empty"><span>No bot needs attention right now.</span></div></section> : null}
-      </div>
+      {liveIds.length ? (
+        <section className="card cr-section live" aria-label="Live accounts">
+          <div className="cr-section-head">
+            <div><h2><ModeBadge live>REAL money</ModeBadge> Live accounts</h2><small>Real Zerodha orders · started by hand from each page, never automatically</small></div>
+          </div>
+          <BotTable ids={liveIds} all={all} onChange={() => void load()} live />
+        </section>
+      ) : null}
 
       <AllStockPositions all={all} />
     </>
