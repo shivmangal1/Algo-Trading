@@ -577,9 +577,51 @@ def note_waiting(out_dir: Path) -> None:
                      "Retrying in 2 minutes.\n")
 
 
+LOCK_FILE = "bot.lock"
+_LOCKS: list = []      # open lock files: held until the process ends
+
+
+def single_instance(out_dir: Path) -> bool:
+    """Take the account's lock; False when another copy of this bot already holds it. The 9:00 task and the
+    dashboard's Start button can both start a bot; two copies would trade the same account twice. The operating
+    system frees the lock when the process ends, even after a crash."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    handle = (out_dir / LOCK_FILE).open("a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return False
+    _LOCKS.append(handle)
+    return True
+
+
+def keep_awake() -> None:
+    """Windows: keep the computer from sleeping while this bot runs (the screen may still turn off). Ends with the
+    process. A sleeping PC stops every bot, and this PC sleeps after a few idle minutes."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+    except Exception:  # never stop a bot over this
+        pass
+
+
 def run_logged(main, out_dir: Path) -> int:
     """Run a bot's main() and write how it ended to its bot.log. The scheduled task starts the bots with pythonw,
-    which has no console: without this a crash leaves no trace (the task only shows "Last Result: 1")."""
+    which has no console: without this a crash leaves no trace (the task only shows "Last Result: 1").
+    Only one copy of a bot runs per account folder: a second copy notes it in bot.log and exits."""
     import traceback
 
     def note(message: str) -> None:
@@ -587,6 +629,10 @@ def run_logged(main, out_dir: Path) -> int:
         with (out_dir / "bot.log").open("a", encoding="utf-8") as handle:
             handle.write(f"[{now_ist():%Y-%m-%d %H:%M:%S}] {message}\n")
 
+    if not single_instance(out_dir):
+        note("Not started: this bot is already running (another copy holds bot.lock). This copy exits.")
+        return 0
+    keep_awake()
     try:
         code = main()
     except KeyboardInterrupt:

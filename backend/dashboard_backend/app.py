@@ -3586,6 +3586,7 @@ def paper_bot_task_xml(bot: str, python_dir: Path, start_day: date) -> str:
     <ExecutionTimeLimit>PT8H</ExecutionTimeLimit>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <StartWhenAvailable>true</StartWhenAvailable>
+    <WakeToRun>true</WakeToRun>
   </Settings>
   <Triggers>
     <CalendarTrigger>
