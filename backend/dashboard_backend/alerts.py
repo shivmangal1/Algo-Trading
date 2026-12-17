@@ -1,10 +1,19 @@
-"""Telegram alerts for the paper bots, sent by the dashboard: trades, stops, errors, missed logins, and bots that did
-not start. One watcher reads every bot's bot.log, so no bot needs code of its own.
+"""Telegram messages sent by the dashboard.
 
-Off unless both are set in .env (create the bot with @BotFather, then send it a message and read the chat id from
+Since 17 Dec 2026 only two kinds of signal are sent, each tagged at the top of the message:
+    🟦 [OPTION]  the Advisory page's option-buying signals (new signal, then target / stop hit)
+    🟩 [EQUITY]  a scanner stock crossing above its daily EMA 50 (dashboard_backend/ema50_alerts.py)
+
+Settings in .env (create the bot with @BotFather, then send it a message and read the chat id from
 https://api.telegram.org/bot<token>/getUpdates):
     TELEGRAM_BOT_TOKEN=123456:ABC...
-    TELEGRAM_CHAT_ID=123456789
+    TELEGRAM_CHAT_ID=123456789                  every message goes here unless a kind has its own chat
+    TELEGRAM_CHAT_ID_OPTION=-100...             optional: a chat (group) of its own for [OPTION]
+    TELEGRAM_CHAT_ID_EQUITY=-100...             optional: a chat (group) of its own for [EQUITY]
+    TELEGRAM_TOPIC_OPTION=12                    optional: in a group with Topics, the topic (thread) id for each
+    TELEGRAM_TOPIC_EQUITY=14
+    TELEGRAM_PAPER_BOT_ALERTS=1                 optional: also the paper bots' log lines (trades, stops, errors,
+                                                missed logins, bots that did not start). Off by default.
 
 Test from the project root:  python backend/dashboard_backend/alerts.py --test
 """
@@ -32,9 +41,13 @@ IMPORTANT = re.compile(r"\b(OPEN|CLOSE|EXIT ALL|HARD STOP|ROLL #|HEDGE #|HEDGE S
 NOISE = re.compile(r"^\[[^\]]+\]\s*(LIVE:|DECISION|Entry check|Session started|END OF DAY)")
 
 
-def telegram_sender(token: str, chat_id: str) -> Callable[[str], None]:
+def telegram_sender(token: str, chat_id: str, topic: str = "") -> Callable[[str], None]:
+    """`topic`: the message thread id of a topic, in a Telegram group with Topics switched on."""
     def send(text: str) -> None:
-        body = urllib.parse.urlencode({"chat_id": chat_id, "text": text[:4000], "disable_web_page_preview": "true"}).encode()
+        fields = {"chat_id": chat_id, "text": text[:4000], "disable_web_page_preview": "true"}
+        if topic:
+            fields["message_thread_id"] = topic
+        body = urllib.parse.urlencode(fields).encode()
         urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data=body, timeout=15).read()
     return send
 
@@ -118,9 +131,10 @@ class BotLogWatcher:
 
 
 def start(bot_dirs: dict[str, Path], names: dict[str, str], scheduled: set[str]) -> threading.Thread | None:
-    """Start the watcher when Telegram is configured; None (and no network use at all) otherwise."""
-    token, chat = os.getenv("TELEGRAM_BOT_TOKEN", "").strip(), os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    if not token or not chat:
+    """Start the watcher when Telegram is configured AND TELEGRAM_PAPER_BOT_ALERTS=1 (off by default since
+    17 Dec 2026: the user wants only the Option and Equity signals on Telegram); None otherwise."""
+    token, chat = telegram_settings()
+    if not token or not chat or _env_value("TELEGRAM_PAPER_BOT_ALERTS") != "1":
         return None
     watcher = BotLogWatcher(bot_dirs, names, scheduled, telegram_sender(token, chat))
     thread = threading.Thread(target=watcher.run_forever, name="paper-bot-alerts", daemon=True)
@@ -131,29 +145,51 @@ def start(bot_dirs: dict[str, Path], names: dict[str, str], scheduled: set[str])
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
-def telegram_settings() -> tuple[str, str]:
-    """(token, chat id), read from .env each time so a chat id added later works without a restart."""
-    values: dict[str, str] = {}
+def _env_value(name: str) -> str:
+    """A setting from the environment, else from .env (read each time, so a value added later works without a
+    restart)."""
+    if os.getenv(name, "").strip():
+        return os.getenv(name, "").strip()
     try:
         for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-            name, _, value = line.partition("=")
-            if name.strip() and not name.lstrip().startswith("#"):
-                values[name.strip()] = value.strip()
+            key, _, value = line.partition("=")
+            if key.strip() == name and not key.lstrip().startswith("#"):
+                return value.strip()
     except OSError:
         pass
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip() or values.get("TELEGRAM_BOT_TOKEN", "")
-    chat = os.getenv("TELEGRAM_CHAT_ID", "").strip() or values.get("TELEGRAM_CHAT_ID", "")
-    return token, chat
+    return ""
 
 
-def notify(text: str) -> bool:
-    """Send one message now (the Advisory page's signals). False when Telegram is not set up or sending failed;
-    it never raises, so a scan is never lost to a network problem."""
-    token, chat = telegram_settings()
+def telegram_settings() -> tuple[str, str]:
+    """(token, chat id), read from .env each time so a chat id added later works without a restart."""
+    return _env_value("TELEGRAM_BOT_TOKEN"), _env_value("TELEGRAM_CHAT_ID")
+
+
+# The two kinds of signal on Telegram. Each message starts with its tag; each kind can also go to a chat of its own
+# (TELEGRAM_CHAT_ID_OPTION / _EQUITY) or to a topic of one group (TELEGRAM_TOPIC_OPTION / _EQUITY).
+CHANNELS = {"option": "🟦 [OPTION]", "equity": "🟩 [EQUITY]"}
+
+
+def channel_target(channel: str | None) -> tuple[str, str]:
+    """(chat id, topic id) for a channel: its own chat when set, else the main chat."""
+    if channel not in CHANNELS:
+        return telegram_settings()[1], ""
+    key = channel.upper()
+    return (_env_value(f"TELEGRAM_CHAT_ID_{key}") or telegram_settings()[1]), _env_value(f"TELEGRAM_TOPIC_{key}")
+
+
+def notify(text: str, channel: str | None = None) -> bool:
+    """Send one message now. `channel`: "option" (Advisory signals) or "equity" (EMA 50 crosses): the message gets
+    the channel's tag and goes to its chat / topic. False when Telegram is not set up or sending failed; it never
+    raises, so a scan is never lost to a network problem."""
+    token = telegram_settings()[0]
+    chat, topic = channel_target(channel)
     if not token or not chat:
         return False
+    if channel in CHANNELS:
+        text = f"{CHANNELS[channel]}\n{text}"
     try:
-        telegram_sender(token, chat)(text)
+        telegram_sender(token, chat, topic)(text)
         return True
     except Exception as exc:
         print(f"[alerts] Telegram message not sent: {exc}", flush=True)

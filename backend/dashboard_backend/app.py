@@ -3475,7 +3475,8 @@ def _scanner_worker(api_key: str, access_token: str, segment: str = "fno") -> No
             from dashboard_backend.alerts import notify
             from strategies.trade_advisor.scanner import run_intraday_scan
 
-            outcome = run_intraday_scan(kite, progress=progress, should_stop=should_stop, notify=notify)
+            outcome = run_intraday_scan(kite, progress=progress, should_stop=should_stop,
+                                        notify=lambda text: notify(text, "option"))
         else:
             outcome = run_scan(kite, progress=progress, should_stop=should_stop, segment=segment)
         outcome["matches"] = [{key: value for key, value in item.items() if key != "failed"} for item in outcome["matches"]]
@@ -4866,6 +4867,43 @@ advisory_scheduler_thread = None
 if os.getenv("SHIV_DISABLE_BACKGROUND_TASKS") != "1" and not TENANT_CONFIG:
     advisory_scheduler_thread = threading.Thread(target=_advisory_scheduler, name="advisory-scheduler", daemon=True)
     advisory_scheduler_thread.start()
+
+
+# ------------------------------------------------------------------ [EQUITY] Telegram alert: EMA 50 crosses
+# dashboard_backend/ema50_alerts.py: a scanner stock crossing above its daily EMA 50, checked every 2 minutes
+# in market hours with the newest Zerodha session. Runs only when Telegram is set up.
+
+def _ema50_scheduler() -> None:
+    from dashboard_backend.alerts import notify, telegram_settings
+    from dashboard_backend.ema50_alerts import EVERY_MINUTES, Ema50CrossWatcher, in_market
+
+    watcher = Ema50CrossWatcher(lambda text: notify(text, "equity"))
+    done: set[str] = set()
+    while True:
+        try:
+            now = datetime.now()
+            slot = f"{now:%Y-%m-%d %H}:{now.minute // EVERY_MINUTES}"
+            if in_market(now) and slot not in done and all(telegram_settings()):
+                done.add(slot)
+                with app.app_context():
+                    broker = Broker.query.filter(Broker.broker == "zerodha", Broker.access_token_enc.isnot(None)) \
+                        .order_by(Broker.created_at.desc()).first()
+                    session_keys = (broker.api_key, broker.access_token) if broker and broker.access_token else None
+                if session_keys:
+                    kite = KiteConnect(api_key=session_keys[0])
+                    kite.set_access_token(session_keys[1])
+                    alerted = watcher.check(kite, now)
+                    if alerted:
+                        print(f"[ema50] {now:%H:%M} crossed above EMA 50: {', '.join(alerted)}", flush=True)
+        except Exception as exc:  # never let the scheduler die (e.g. an expired Zerodha session)
+            print(f"[ema50] {type(exc).__name__}: {exc}", flush=True)
+        time.sleep(20)
+
+
+ema50_scheduler_thread = None
+if os.getenv("SHIV_DISABLE_BACKGROUND_TASKS") != "1" and not TENANT_CONFIG:
+    ema50_scheduler_thread = threading.Thread(target=_ema50_scheduler, name="ema50-alerts", daemon=True)
+    ema50_scheduler_thread.start()
 
 
 if not TENANT_CONFIG:
