@@ -44,6 +44,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from indian_time import now_ist  # noqa: E402
+from strategies.session_control import SessionControl  # noqa: E402
 from strategies.trishul_nifty.paper_bot import (  # noqa: E402  (read-only Zerodha client, fills, charges)
     SPOT_KEY, SPOT_TOKEN, Kite, Leg, charges, connect, ema_with_price, fill_price, ltp, nearest_strike,
 )
@@ -195,7 +196,8 @@ class State:
         payload = {**asdict(self), "strategy": "OM", "saved_at": now_ist().isoformat(timespec="seconds")}
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
-        temporary.replace(path)
+        from atomic_file import replace_file
+        replace_file(temporary, path)
 
     def value(self) -> float:
         """What the spread costs to close now, per unit (sold leg - bought leg)."""
@@ -212,7 +214,7 @@ class State:
 
 # ===================================================================== bot
 
-class OmBot:
+class OmBot(SessionControl):
     def __init__(self, kite: Kite, out_dir: Path = OUT_DIR) -> None:
         self.kite = kite
         self.out = out_dir
@@ -400,8 +402,11 @@ class OmBot:
         if today.weekday() >= 5 or now_ist().time() >= MARKET_CLOSE:
             self.log("Market closed: nothing to do.")
             return
+        self.clear_stop_request()
         self.log("Session started (OM trend credit spread, paper trading, virtual money, no real orders).")
         while now_ist().time() < MARKET_OPEN:
+            if self.stop_requested():
+                return
             time.sleep(10)
         spot_quote = self.kite.quotes([SPOT_KEY])[SPOT_KEY]
         if str(spot_quote.get("timestamp") or "")[:10] != today.isoformat():
@@ -410,6 +415,9 @@ class OmBot:
         spot = ltp(spot_quote)
         last_mark = 0.0
         while now_ist().time() < MARKET_CLOSE:
+            if self.stop_requested():
+                self.mark_live(spot)
+                return
             try:
                 clock = now_ist().time()
                 spot = ltp(self.kite.quotes([SPOT_KEY])[SPOT_KEY]) or spot

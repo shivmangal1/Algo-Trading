@@ -947,7 +947,8 @@ def _save_state(
         config.state_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = config.state_path.with_suffix(config.state_path.suffix + ".tmp")
         temporary.write_text(json.dumps(payload, default=str), encoding="utf-8")
-        temporary.replace(config.state_path)
+        from atomic_file import replace_file
+        replace_file(temporary, config.state_path)
     except OSError as exc:
         _log(f"State snapshot unavailable: {exc}")
 

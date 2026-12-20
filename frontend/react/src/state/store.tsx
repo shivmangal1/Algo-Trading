@@ -31,7 +31,7 @@ export type DialogState =
   | { kind: "dhanDetails"; brokerId: number }
   | { kind: "bookDetails"; tab: "positions" | "orders"; key: string }
   | { kind: "stoploss"; row: BookRow }
-  | { kind: "analyzer"; groupKey: string }
+  | { kind: "analyzer"; groupKey: string; paper?: { title: string; rows: BookRow[] } }   // paper: a paper bot's legs instead of the broker book
   | null;
 
 interface Store {

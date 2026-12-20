@@ -9,6 +9,7 @@ import {
 } from "../lib/analyzer";
 import { analyzableGroups, bookModeRows, groupPositions } from "../lib/books";
 import { pnlTone, signedMoney } from "../lib/format";
+import type { BookRow } from "../lib/types";
 import { useStore } from "../state/store";
 
 const REFRESH_MS = 30_000;
@@ -84,9 +85,9 @@ function PayoffTable({ legs, carry, booked, spot, targetAt, expiryAt, range }: {
   );
 }
 
-export function PositionAnalyzer({ groupKey }: { groupKey: string }) {
+export function PositionAnalyzer({ groupKey, paper }: { groupKey: string; paper?: { title: string; rows: BookRow[] } }) {
   const { books, bookMode, brokerId, closeDialog } = useStore();
-  const groups = useMemo(() => analyzableGroups(groupPositions(bookModeRows(books.positions, bookMode))), [books.positions, bookMode]);
+  const groups = useMemo(() => analyzableGroups(groupPositions(paper ? paper.rows : bookModeRows(books.positions, bookMode))), [paper, books.positions, bookMode]);
   const [selectedKey, setSelectedKey] = useState(groupKey);
   const group = groups.find(item => item.key === selectedKey) || groups[0];
 
@@ -173,7 +174,7 @@ export function PositionAnalyzer({ groupKey }: { groupKey: string }) {
   );
 
   return (
-    <Overlay size="full" title="Analyze positions"
+    <Overlay size="full" title={paper ? `Analyze positions · ${paper.title}` : "Analyze positions"}
       subtitle={data ? `Live prices from Zerodha at ${new Date(fetchedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", second: "2-digit" })} IST · refreshes every 30 s` : "Payoff, breakevens and Greeks for your open F&O positions"}
       onClose={closeDialog} headExtra={headExtra}>
       {!groups.length ? (

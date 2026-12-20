@@ -1,9 +1,9 @@
 // Paper-trading bots: data shapes and plain-language helpers for the Paper bots page.
 import { marketSession } from "./format";
 
-export type BotId = "trishul" | "future-rollover" | "alpha-green" | "alpha-green-1m" | "nifty-intraday" | "blaze-butterfly" | "om" | "gann-buying" | "delta-calendar" | "straddle-trend" | "straddle-trend-live" | "weekly-earning" | "weekly-earning-live";
+export type BotId = "trishul" | "future-rollover" | "alpha-green" | "nifty-intraday" | "blaze-butterfly" | "om" | "gann-buying" | "delta-calendar" | "straddle-trend" | "straddle-trend-live" | "weekly-earning" | "weekly-earning-live";
 /** Bots started by hand: no 9:00 auto-start task. */
-export const MANUAL_BOTS: BotId[] = ["alpha-green-1m", "nifty-intraday", "blaze-butterfly", "om", "delta-calendar", "straddle-trend-live", "weekly-earning-live"];
+export const MANUAL_BOTS: BotId[] = ["nifty-intraday", "blaze-butterfly", "om", "delta-calendar", "straddle-trend-live", "weekly-earning-live"];
 /** Accounts that trade REAL money (real broker orders), not virtual money. */
 export const LIVE_BOTS: BotId[] = ["straddle-trend-live", "weekly-earning-live"];
 export const isLiveBot = (id: BotId) => LIVE_BOTS.includes(id);
@@ -23,8 +23,8 @@ export interface WeeklyPosition {
   code: "CS" | "BWB" | "CAL"; name: string; opened: string; expiry: string; far_expiry: string; credit: number;
   max_loss: number; take: number; lot: number; spot: number; note: string; margin: number; booked: number;
 }
-/** The ALPHA green stock bots: the official one and the 1-minute test account. */
-export const isAlphaBot = (id: BotId) => id === "alpha-green" || id === "alpha-green-1m";
+/** The ALPHA green stock bot. */
+export const isAlphaBot = (id: BotId) => id === "alpha-green";
 
 export interface Leg {
   role: string; symbol: string; kind: string; strike: number | null; expiry: string; side: number; qty: number; entry: number; opened: string; last: number;
@@ -153,27 +153,6 @@ const PROFILES: Record<Exclude<BotId, "straddle-trend-live" | "weekly-earning-li
       "BUY: every ALPHA box green (RS 123 and VWAP ignored), RSI above 60, price above the 50 EMA. The same rule for re-entries.",
       "₹10 lakh in 10 slots of ₹1 lakh. With more buys than free slots, the strongest RS 65 (against NIFTY) goes first.",
       "Delivery trades held for days to months; no intraday stop-loss.",
-    ],
-  },
-  "alpha-green-1m": {
-    name: "ALPHA green · 1-minute test", short: "ALPHA 1-min test", style: "Test account · same rules every minute", capital: 1000000, folder: "alpha_green_1m",
-    mark: "α1", instruments: ["Cash scanner stocks"], market: "stock", direction: "Directional", kind: "Equity test account, long only", cadence: "Every minute (started by hand)",
-    backtestNote: "the backtest of the official ALPHA green rules (one decision a day at the close), so it does not describe this every-minute test",
-    summary: "A test account: the ALPHA green buy and sell rules checked every minute on live prices, to watch orders happen in real time.",
-    description: "A separate paper account for watching the strategy work live. Every minute it applies the ALPHA green rules to the Cash scanner stocks, with the live price standing in for today's close: it sells stocks more than 1% below their 50 EMA, then buys ALPHA green stocks with RSI above 60, up to 10 stocks of ₹1 lakh. It does not change the official bot, which decides once at 3:20 pm.",
-    builtFor: { title: "Seeing the bot work", points: ["Orders and prices in real time", "Checking the screens and the order flow", "Comparing with the official 3:20 decision"] },
-    struggles: { title: "Not a trading plan", points: ["Mid-day prices are not the close the rules were built for", "A stock can flip in and out on the same day", "Results do not match the backtest"] },
-    risks: [
-      "Not the tested strategy: decisions on mid-day prices can buy and sell on noise.",
-      "Started by hand each day; it has no auto-start.",
-    ],
-    steps: [
-      "Stocks checked: the latest Cash scanner result, plus the stocks already held.",
-      "Every minute it reads each stock's daily ALPHA indicator, using the live price as today's close.",
-      "SELL: a stock it holds that is more than 1% below its 50 EMA.",
-      "BUY: every ALPHA box green (RS 123 and VWAP ignored), RSI above 60, price above the 50 EMA.",
-      "₹10 lakh in 10 slots of ₹1 lakh; strongest RS 65 first.",
-      "Start it with: python -m strategies.alpha.paper_bot --every-minute (from backend).",
     ],
   },
   "nifty-intraday": {

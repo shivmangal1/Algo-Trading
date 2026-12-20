@@ -50,10 +50,10 @@ for extra in (BACKEND_DIR, BACKEND_DIR / "scripts"):
 from indian_time import now_ist  # noqa: E402
 from indicator.alpha import Candle  # noqa: E402
 from strategies.alpha import backtest as bt  # noqa: E402
+from strategies.session_control import SessionControl  # noqa: E402
 from strategies.trishul_nifty.paper_bot import API, Kite, connect, fill_price, ltp  # noqa: E402
 
 OUT_DIR = Path(os.getenv("ALPHA_GREEN_PAPER_DIR") or ROOT_DIR / "paper_trading" / "alpha_green")
-OUT_DIR_1M = ROOT_DIR / "paper_trading" / "alpha_green_1m"     # test account: decisions every minute
 CAPITAL = 1_000_000.0
 SLOTS = 10
 SLOT_SIZE = CAPITAL / SLOTS
@@ -191,7 +191,8 @@ class State:
         }
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        temporary.replace(path)
+        from atomic_file import replace_file
+        replace_file(temporary, path)
 
     def invested(self) -> float:
         return sum(p.entry * p.qty for p in self.legs)
@@ -340,7 +341,7 @@ def evaluate(history: dict[str, list[Candle]], benchmark: list[Candle], quotes: 
 
 # ===================================================================== bot
 
-class PaperBot:
+class PaperBot(SessionControl):
     def __init__(self, kite: Kite, out_dir: Path = OUT_DIR) -> None:
         self.kite = kite
         self.out = out_dir
@@ -576,9 +577,12 @@ class PaperBot:
         if now_ist().time() >= MARKET_CLOSE:
             self.log("Market already closed: nothing to do today.")
             return
+        self.clear_stop_request()
         self.log("Session started (ALPHA green, paper trading, virtual money, no real orders).")
         self.prepare()
         while now_ist().time() < MARKET_OPEN:
+            if self.stop_requested():
+                return
             time.sleep(20)
         if not self.market_open_today(today):
             self.log("No trading today (holiday): NIFTY price was not updated.")
@@ -586,6 +590,9 @@ class PaperBot:
         last_mark = last_decide = 0.0
         refreshed = False
         while now_ist().time() < MARKET_CLOSE:
+            if self.stop_requested():
+                self.mark_live()
+                return
             try:
                 if not refreshed and now_ist().time() >= HISTORY_RETRY_TIME and self.history_gap():
                     refreshed = True       # Yahoo usually publishes the last session during the day
@@ -763,8 +770,6 @@ def main() -> int:
                         help="test in the live market: decide now, show live positions for MINUTES (default 30), "
                              "then restore the paper account")
     parser.add_argument("--restore", action="store_true", help="restore the paper account saved by --test-now")
-    parser.add_argument("--every-minute", action="store_true",
-                        help="the 1-minute test account (paper_trading/alpha_green_1m): the same rules checked every minute")
     parser.add_argument("--buy", nargs="+", metavar="SYMBOL",
                         help="buy these stocks now at live prices in the paper account (each must meet the rule); "
                              "stop the running bot first, it keeps the account in memory")
@@ -781,16 +786,6 @@ def main() -> int:
             bot.load(refresh=True)
         bot.buy_now(args.buy)
         report()
-        return 0
-    if args.every_minute:
-        if now_ist().weekday() >= 5:
-            print("Weekend: nothing to do.")
-            return 0
-        kite = connect(wait_until_close=True, out_dir=OUT_DIR_1M)
-        if kite is None:
-            print("No valid Zerodha session today; nothing was done.")
-            return 1
-        PaperBot(kite, OUT_DIR_1M).run_session(every=60.0)
         return 0
     if args.restore:
         print("Paper account restored." if restore_account() else "No test backup to restore.")
@@ -818,4 +813,4 @@ def main() -> int:
 if __name__ == "__main__":
     os.environ.setdefault("SHIV_DISABLE_BACKGROUND_TASKS", "1")
     from strategies.trishul_nifty.paper_bot import run_logged
-    sys.exit(run_logged(main, OUT_DIR_1M if "--every-minute" in sys.argv else OUT_DIR))
+    sys.exit(run_logged(main, OUT_DIR))

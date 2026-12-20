@@ -47,6 +47,7 @@ if str(BACKEND_DIR) not in sys.path:
 from indian_time import now_ist  # noqa: E402
 from indicator.alpha import Candle, dmi, ema, macd, rsi  # noqa: E402
 from indicator.supertrend import supertrend  # noqa: E402
+from strategies.session_control import SessionControl  # noqa: E402
 from strategies.trishul_nifty.paper_bot import (  # noqa: E402  (read-only Zerodha client, fills, charges)
     SPOT_KEY, Kite, Leg, charges, connect, fill_price, ltp, nearest_strike,
 )
@@ -219,7 +220,8 @@ class State:
                    "saved_at": now_ist().isoformat(timespec="seconds")}
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
-        temporary.replace(path)
+        from atomic_file import replace_file
+        replace_file(temporary, path)
 
     def unrealized(self) -> float:
         return sum((leg.last - leg.entry) * leg.side * leg.qty for leg in self.legs)
@@ -230,7 +232,7 @@ class State:
 
 # ===================================================================== bot
 
-class IntradayBot:
+class IntradayBot(SessionControl):
     def __init__(self, kite: Kite, out_dir: Path = OUT_DIR) -> None:
         self.kite = kite
         self.out = out_dir
@@ -405,8 +407,11 @@ class IntradayBot:
             return
         if self.state.day != today.isoformat():
             self.state.day, self.state.trades_today = today.isoformat(), 0
+        self.clear_stop_request()
         self.log("Session started (NIFTY intraday option selling, paper trading, virtual money, no real orders).")
         while now_ist().time() < MARKET_OPEN:
+            if self.stop_requested():
+                return
             time.sleep(10)
         spot_quote = self.kite.quotes([SPOT_KEY])[SPOT_KEY]
         if str(spot_quote.get("timestamp") or "")[:10] != today.isoformat():
@@ -417,6 +422,10 @@ class IntradayBot:
         last_mark = 0.0
         spot = 0.0
         while now_ist().time() < MARKET_CLOSE:
+            if self.stop_requested():
+                if spot > 0:
+                    self.mark_live(spot)
+                return
             try:
                 now = now_ist()
                 spot = ltp(self.kite.quotes([SPOT_KEY])[SPOT_KEY])

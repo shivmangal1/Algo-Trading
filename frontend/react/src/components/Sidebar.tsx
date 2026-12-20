@@ -24,7 +24,7 @@ export function Sidebar({ route, collapsed, onToggle }: { route: Route; collapse
     <aside className="sidebar">
       <div className="brand">
         <span className="brand-mark">S</span>
-        <div><strong>Shiv Algo</strong><small>EMA trading console</small></div>
+        <div><strong>AlphaX</strong><small>EMA trading console</small></div>
       </div>
       <nav className="nav" aria-label="Main">
         {items.map(item => (

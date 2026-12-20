@@ -61,10 +61,10 @@ def _future_rollover(kite):
     return bot
 
 
-def _alpha(kite, every_minute: bool):
-    from strategies.alpha.paper_bot import OUT_DIR, OUT_DIR_1M, PaperBot
+def _alpha(kite):
+    from strategies.alpha.paper_bot import OUT_DIR, PaperBot
 
-    bot = PaperBot(kite, OUT_DIR_1M if every_minute else OUT_DIR)
+    bot = PaperBot(kite, OUT_DIR)
     _leg_by_leg(bot, lambda leg, quote: bot.sell(leg, quote, "closed by hand (Close strategy)"))
     return bot
 
@@ -97,8 +97,7 @@ def _whole(module: str, cls: str, method: str):
 CLOSERS: dict[str, Callable[[Any], Any]] = {
     "trishul": _trishul,
     "future-rollover": _future_rollover,
-    "alpha-green": lambda kite: _alpha(kite, every_minute=False),
-    "alpha-green-1m": lambda kite: _alpha(kite, every_minute=True),
+    "alpha-green": _alpha,
     "nifty-intraday": _single("strategies.nifty_intraday.paper_bot", "IntradayBot"),
     "gann-buying": _single("strategies.gann_buying.paper_bot", "GannBuyingBot"),
     "blaze-butterfly": _whole("strategies.blaze_butterfly.paper_bot", "ButterflyBot", "close_butterfly"),
@@ -144,7 +143,7 @@ def close_strategy(bot_id: str) -> dict[str, Any]:
 
 def _state_file(bot_id: str) -> Path:
     folders = {"trishul": "trishul_nifty", "future-rollover": "future_rollover", "alpha-green": "alpha_green",
-               "alpha-green-1m": "alpha_green_1m", "nifty-intraday": "nifty_intraday", "gann-buying": "gann_buying",
+               "nifty-intraday": "nifty_intraday", "gann-buying": "gann_buying",
                "blaze-butterfly": "blaze_butterfly", "om": "om", "delta-calendar": "delta_calendar",
                "straddle-trend": "straddle_trend", "weekly-earning": "weekly_earning"}
     return BACKEND_DIR.parent / "paper_trading" / folders[bot_id] / "state.json"

@@ -60,7 +60,6 @@ from strategies.delta_calendar.paper_bot import implied_vol, option_price, years
 from strategies.trishul_nifty.paper_bot import SPOT_KEY, Kite, Leg, charges, connect, fill_price, ltp  # noqa: E402
 
 OUT_DIR = Path(os.getenv("STRADDLE_TREND_PAPER_DIR") or ROOT_DIR / "paper_trading" / "straddle_trend")
-STOP_FILE = "stop.request"       # written by the dashboard's Stop button: the session ends at the next poll
 CAPITAL = 500_000.0              # virtual money: a naked straddle's margin plus a futures hedge
 LOTS = 1
 STRIKE_STEP = 50.0
@@ -187,7 +186,8 @@ class State:
         payload = {**asdict(self), "strategy": "Straddle Trend", "saved_at": now_ist().isoformat(timespec="seconds")}
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
-        temporary.replace(path)
+        from atomic_file import replace_file
+        replace_file(temporary, path)
 
     def unrealized(self) -> float:
         return sum((leg.last - leg.entry) * leg.side * leg.qty for leg in self.legs)
@@ -471,18 +471,9 @@ class StraddleTrendBot(ButterflyBot):
             s.save(self.state_path)
 
     # -------------------------------------------------- session
-    def stop_requested(self) -> bool:
-        """The dashboard asked this session to end. Positions stay open; the state is already saved."""
-        flag = self.out / STOP_FILE
-        if not flag.exists():
-            return False
-        flag.unlink(missing_ok=True)
-        self.log("STOPPED from the dashboard. Open positions are kept; nothing is checked until the bot runs again.")
-        return True
-
     def run_session(self) -> None:
         today = now_ist().date()
-        (self.out / STOP_FILE).unlink(missing_ok=True)       # an old request must not stop a new session
+        self.clear_stop_request()
         if today.weekday() >= 5 or now_ist().time() >= MARKET_CLOSE:
             self.log("Market closed: nothing to do.")
             return

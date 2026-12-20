@@ -52,7 +52,6 @@ from strategies.blaze_butterfly.paper_bot import (  # noqa: E402  (log, ledger, 
 from strategies.trishul_nifty.paper_bot import API, SPOT_KEY, Kite, Leg, charges, connect, fill_price, ltp  # noqa: E402
 
 OUT_DIR = Path(os.getenv("WEEKLY_EARNING_PAPER_DIR") or ROOT_DIR / "paper_trading" / "weekly_earning")
-STOP_FILE = "stop.request"           # written by the dashboard's Stop button
 NIFTY_TOKEN, VIX_TOKEN = 256265, 264969
 VIX_FILE = ROOT_DIR / "data" / "zerodha" / "advisor" / "INDIAVIX.csv"
 
@@ -139,7 +138,8 @@ class State:
         payload = {**asdict(self), "strategy": "Weekly Earning", "saved_at": now_ist().isoformat(timespec="seconds")}
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
-        temporary.replace(path)
+        from atomic_file import replace_file
+        replace_file(temporary, path)
 
     def unrealized(self) -> float:
         return sum((leg.last - leg.entry) * leg.side * leg.qty for leg in self.legs)
@@ -529,17 +529,9 @@ class WeeklyEarningBot(ButterflyBot):
             self.enter()
 
     # -------------------------------------------------- session
-    def stop_requested(self) -> bool:
-        flag = self.out / STOP_FILE
-        if not flag.exists():
-            return False
-        flag.unlink(missing_ok=True)
-        self.log("STOPPED from the dashboard. Open positions are kept; nothing is checked until the bot runs again.")
-        return True
-
     def run_session(self) -> None:
         today = now_ist().date()
-        (self.out / STOP_FILE).unlink(missing_ok=True)
+        self.clear_stop_request()
         if today.weekday() >= 5 or now_ist().time() >= MARKET_CLOSE:
             self.log("Market closed: nothing to do.")
             return

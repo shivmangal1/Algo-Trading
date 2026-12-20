@@ -227,7 +227,8 @@ class State:
         payload = {**asdict(self), "strategy": "Delta Calendar", "saved_at": now_ist().isoformat(timespec="seconds")}
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
-        temporary.replace(path)
+        from atomic_file import replace_file
+        replace_file(temporary, path)
 
     def unrealized(self) -> float:
         return sum((leg.last - leg.entry) * leg.side * leg.qty for leg in self.legs)
@@ -383,8 +384,11 @@ class DeltaCalendarBot(ButterflyBot):
         if today.weekday() >= 5 or now_ist().time() >= MARKET_CLOSE:
             self.log("Market closed: nothing to do.")
             return
+        self.clear_stop_request()
         self.log("Session started (Delta Calendar, paper trading, virtual money, no real orders).")
         while now_ist().time() < MARKET_OPEN:
+            if self.stop_requested():
+                return
             time.sleep(10)
         spot_quote = self.kite.quotes([SPOT_KEY])[SPOT_KEY]
         if str(spot_quote.get("timestamp") or "")[:10] != today.isoformat():
@@ -393,9 +397,12 @@ class DeltaCalendarBot(ButterflyBot):
         last_mark = 0.0
         spot = ltp(spot_quote)
         while now_ist().time() < MARKET_CLOSE:
+            if self.stop_requested():
+                self.mark_live(spot)
+                return
             try:
                 spot = ltp(self.kite.quotes([SPOT_KEY])[SPOT_KEY]) or spot
-                self.watch()                   # exits first: an expiry makes room for the next position
+                self.watch()                 # exits first: an expiry makes room for the next position
                 if not self.state.legs and time.time() >= self.next_try and ENTRY_FROM <= now_ist().time() <= ENTRY_UNTIL:
                     self.open_position(spot)
                 if time.time() - last_mark >= LIVE_MARK_SECONDS:

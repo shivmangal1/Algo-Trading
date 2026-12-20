@@ -205,5 +205,5 @@ if __name__ == "__main__":
     elif not token or not chat:
         print("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env first.")
     else:
-        telegram_sender(token, chat)("✅ Shiv Algo: paper bot alerts are working.")
+        telegram_sender(token, chat)("✅ AlphaX: paper bot alerts are working.")
         print("Sent. Check Telegram.")

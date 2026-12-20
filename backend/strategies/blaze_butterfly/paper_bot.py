@@ -45,6 +45,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from indian_time import now_ist  # noqa: E402
+from strategies.session_control import SessionControl  # noqa: E402
 from strategies.trishul_nifty.paper_bot import (  # noqa: E402  (read-only Zerodha client, fills, charges)
     API, SPOT_KEY, Kite, Leg, charges, connect, fill_price, ltp, nearest_strike,
 )
@@ -213,7 +214,8 @@ class State:
                    "saved_at": now_ist().isoformat(timespec="seconds")}
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
-        temporary.replace(path)
+        from atomic_file import replace_file
+        replace_file(temporary, path)
 
     def unrealized(self) -> float:
         return sum((leg.last - leg.entry) * leg.side * leg.qty for leg in self.legs)
@@ -224,7 +226,7 @@ class State:
 
 # ===================================================================== bot
 
-class ButterflyBot:
+class ButterflyBot(SessionControl):        # also the base of Delta Calendar, Straddle Trend and Weekly Earning
     position_name = "butterfly"
 
     def __init__(self, kite: Kite, out_dir: Path = OUT_DIR) -> None:
@@ -395,8 +397,11 @@ class ButterflyBot:
         if today.weekday() >= 5 or now_ist().time() >= MARKET_CLOSE:
             self.log("Market closed: nothing to do.")
             return
+        self.clear_stop_request()
         self.log("Session started (Blaze Butterfly, paper trading, virtual money, no real orders).")
         while now_ist().time() < MARKET_OPEN:
+            if self.stop_requested():
+                return
             time.sleep(10)
         spot_quote = self.kite.quotes([SPOT_KEY])[SPOT_KEY]
         if str(spot_quote.get("timestamp") or "")[:10] != today.isoformat():
@@ -405,6 +410,9 @@ class ButterflyBot:
         last_mark = 0.0
         spot = ltp(spot_quote)
         while now_ist().time() < MARKET_CLOSE:
+            if self.stop_requested():
+                self.mark_live(spot)
+                return
             try:
                 spot = ltp(self.kite.quotes([SPOT_KEY])[SPOT_KEY]) or spot
                 self.watch_position()          # exits first: Monday's time exit frees the slot for the new entry

@@ -1,50 +1,342 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark light">
-  <title>Sign in · Shiv Algo</title>
-  <script>try{var t=localStorage.getItem("shiv-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#06080d">
+  <title>Sign in · AlphaX</title>
   <style>
-    :root { color-scheme: dark; --page: #0b0b0b; --surface: #151618; --surface-2: #1c1d20; --line: rgba(255,255,255,.09); --line-strong: rgba(255,255,255,.16);
-      --ink: #efefef; --ink-2: #b4b4b4; --ink-3: #8a8a8a; --accent: #338ced; --accent-soft: rgba(51,140,237,.16); --bad: #f06a6b; --bad-soft: rgba(220,60,61,.16); }
-    :root[data-theme="light"] { color-scheme: light; --page: #f4f5f7; --surface: #fff; --surface-2: #f7f8fa; --line: rgba(11,11,11,.09); --line-strong: rgba(11,11,11,.16);
-      --ink: #191919; --ink-2: #4a4a4a; --ink-3: #666; --accent: #257de0; --accent-soft: rgba(37,125,224,.1); --bad: #c22f30; --bad-soft: rgba(220,60,61,.09); }
+    :root { --ink: #eef1f6; --ink-2: #aab1bf; --ink-3: #6f7686; --page: #06080d; --line: rgba(255,255,255,.09); --line-2: rgba(255,255,255,.16);
+      --up: #2ee59d; --up-2: #22c3e6; --down: #ff5d7a; --slow: #9b8cff; --glass: rgba(12,15,23,.8); --bad-soft: rgba(255,93,122,.12); --warn: #ffc65c; }
     * { box-sizing: border-box; }
-    html, body { margin: 0; min-height: 100%; }
-    body { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--page); color: var(--ink);
-      font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased;
-      background-image: radial-gradient(circle at 20% 0%, var(--accent-soft), transparent 45%), radial-gradient(circle at 100% 100%, rgba(106,76,226,.12), transparent 40%); }
-    main { width: min(400px, 100%); padding: 32px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 64px rgba(0,0,0,.35); }
-    .mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg, var(--accent), #6a4ce2); color: #fff; font-weight: 800; font-size: 18px; }
-    .eyebrow { margin: 20px 0 4px; color: var(--ink-3); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-    h1 { margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -.02em; }
-    .sub { margin: 4px 0 24px; color: var(--ink-3); }
+    html, body { margin: 0; height: 100%; background: var(--page); }
+    body { min-height: 100vh; min-height: 100dvh; color: var(--ink); overflow-x: hidden;
+      font: 14px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+
+    /* ---------- the market behind everything ---------- */
+    #market { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    .veil { position: fixed; inset: 0; pointer-events: none;
+      background: radial-gradient(60% 70% at 18% 45%, rgba(6,8,13,.86) 0%, rgba(6,8,13,.35) 60%, transparent 100%),
+                  linear-gradient(180deg, rgba(6,8,13,.9) 0%, transparent 22%, transparent 70%, rgba(6,8,13,.95) 100%); }
+    .grain { position: fixed; inset: 0; pointer-events: none; opacity: .05; mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+    /* ---------- layout ---------- */
+    .stage { position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: 1fr minmax(360px, 430px);
+      gap: 48px; align-items: center; padding: clamp(24px, 4vw, 56px) clamp(24px, 5vw, 80px); }
+    .story { align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; gap: 40px; max-width: 640px; }
+
+    .logo { display: inline-flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; }
+    .logo svg { width: 40px; height: 40px; filter: drop-shadow(0 0 14px rgba(46,229,157,.35)); }
+    .word { font-size: 22px; font-weight: 750; letter-spacing: -.03em; }
+    .word span { background: linear-gradient(120deg, var(--up), var(--up-2) 55%, var(--slow)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+    .eyebrow { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 18px; padding: 6px 12px 6px 8px; border: 1px solid var(--line-2); border-radius: 999px;
+      background: rgba(255,255,255,.04); color: var(--ink-2); font-size: 12px; font-weight: 600; letter-spacing: .02em; backdrop-filter: blur(6px); }
+    .eyebrow b { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: rgba(46,229,157,.16); color: var(--up); font-size: 12px; }
+    h2 { margin: 0; font-size: clamp(40px, 6vw, 84px); line-height: .98; font-weight: 800; letter-spacing: -.045em; }
+    h2 .x { background: linear-gradient(100deg, var(--up) 0%, var(--up-2) 45%, var(--slow) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    h2 .dim { color: rgba(238,241,246,.38); }
+    .lede { margin: 22px 0 0; max-width: 480px; color: var(--ink-2); font-size: clamp(15px, 1.3vw, 17px); }
+    .legend { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 26px; color: var(--ink-3); font-size: 12.5px; }
+    .legend span { display: inline-flex; align-items: center; gap: 8px; }
+    .legend i { width: 18px; height: 3px; border-radius: 2px; }
+
+    .session { display: inline-flex; align-items: center; gap: 14px; width: fit-content; padding: 10px 16px 10px 12px; border: 1px solid var(--line);
+      border-radius: 14px; background: rgba(10,12,18,.55); backdrop-filter: blur(10px); font-variant-numeric: tabular-nums; }
+    .pulse { position: relative; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3); flex: none; }
+    .pulse.live { background: var(--up); }
+    .pulse.pre { background: var(--warn); }
+    .pulse.live::after, .pulse.pre::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid currentColor; opacity: 0; animation: ring 2s ease-out infinite; }
+    .pulse.live { color: var(--up); } .pulse.pre { color: var(--warn); }
+    .session strong { display: block; font-size: 13px; font-weight: 650; }
+    .session small { display: block; color: var(--ink-3); font-size: 12px; }
+    .clock { padding-left: 14px; border-left: 1px solid var(--line); font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
+    .clock em { color: var(--ink-3); font-size: 11px; font-style: normal; font-weight: 600; margin-left: 4px; letter-spacing: .06em; }
+
+    /* ---------- the card ---------- */
+    .card { position: relative; padding: 34px 32px 26px; border-radius: 22px; background: var(--glass); border: 1px solid var(--line-2);
+      backdrop-filter: blur(22px) saturate(140%); -webkit-backdrop-filter: blur(22px) saturate(140%);
+      box-shadow: 0 30px 80px -20px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.06); }
+    .card::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
+      background: linear-gradient(140deg, rgba(46,229,157,.55), transparent 35%, transparent 65%, rgba(155,140,255,.5));
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+    .greet { margin: 0; color: var(--up); font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+    h1 { margin: 6px 0 4px; font-size: 28px; font-weight: 750; letter-spacing: -.03em; }
+    .sub { margin: 0 0 26px; color: var(--ink-3); }
     form { display: flex; flex-direction: column; gap: 14px; }
-    label { display: flex; flex-direction: column; gap: 6px; color: var(--ink-2); font-size: 12px; font-weight: 600; }
-    input { height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); color: var(--ink); font: inherit; font-size: 14px; outline: none; }
-    input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-    button { height: 42px; margin-top: 6px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
-    button:hover { filter: brightness(.92); }
-    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .error { padding: 10px 12px; border-radius: 8px; background: var(--bad-soft); color: var(--bad); font-size: 13px; }
-    .foot { margin: 20px 0 0; color: var(--ink-3); font-size: 12px; text-align: center; }
+
+    .float { position: relative; }
+    .float input { width: 100%; height: 58px; padding: 22px 48px 6px 16px; border: 1px solid var(--line-2); border-radius: 12px;
+      background: rgba(255,255,255,.035); color: var(--ink); font: inherit; font-size: 15.5px; outline: none; transition: border-color .15s, box-shadow .15s, background .15s; }
+    .float label { position: absolute; left: 17px; top: 18px; color: var(--ink-3); font-size: 15px; pointer-events: none; transform-origin: left top; transition: transform .15s, color .15s; }
+    .float input:focus + label, .float input:not(:placeholder-shown) + label { transform: translateY(-10px) scale(.76); color: var(--ink-2); }
+    .float input:focus { border-color: rgba(46,229,157,.7); background: rgba(255,255,255,.05); box-shadow: 0 0 0 4px rgba(46,229,157,.14); }
+    .float input:focus + label { color: var(--up); }
+    .eye { position: absolute; right: 8px; top: 10px; display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 9px;
+      background: transparent; color: var(--ink-3); cursor: pointer; }
+    .eye:hover { color: var(--ink); background: rgba(255,255,255,.06); }
+    .eye svg { width: 19px; height: 19px; } .eye .off { display: none; }
+    .eye[aria-pressed="true"] .on { display: none; } .eye[aria-pressed="true"] .off { display: block; }
+    .caps { display: none; align-items: center; gap: 6px; margin: -4px 2px 0; color: var(--warn); font-size: 12.5px; font-weight: 600; }
+    .caps.on { display: flex; }
+
+    .error { display: flex; gap: 10px; align-items: center; padding: 11px 13px; border-radius: 12px; background: var(--bad-soft); border: 1px solid rgba(255,93,122,.25);
+      color: #ff8aa0; font-size: 13px; font-weight: 550; animation: shake .4s ease-out; }
+    .error svg { width: 18px; height: 18px; flex: none; }
+
+    .go { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 10px; height: 56px; margin-top: 6px; border: 0; border-radius: 12px;
+      background: linear-gradient(100deg, var(--up), var(--up-2)); color: #04130d; font: inherit; font-size: 15.5px; font-weight: 750; letter-spacing: -.01em; cursor: pointer;
+      box-shadow: 0 14px 34px -12px rgba(46,229,157,.65); transition: transform .08s, box-shadow .2s, filter .2s; }
+    .go::after { content: ""; position: absolute; inset: 0; transform: translateX(-120%); background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.45) 50%, transparent 70%); }
+    .go:hover { filter: brightness(1.05); box-shadow: 0 18px 40px -12px rgba(46,229,157,.8); }
+    .go:hover::after { transform: translateX(120%); transition: transform .8s ease; }
+    .go:active { transform: translateY(1px); }
+    .go svg { width: 19px; height: 19px; transition: transform .2s; }
+    .go:hover svg { transform: translateX(3px); }
+    .go[disabled] { cursor: progress; filter: saturate(.7); }
+    .spin { display: none; width: 18px; height: 18px; border: 2.5px solid rgba(4,19,13,.25); border-top-color: #04130d; border-radius: 50%; animation: spin .7s linear infinite; }
+    .go[disabled] .spin { display: block; } .go[disabled] svg { display: none; }
+    :focus-visible { outline: 2px solid var(--up); outline-offset: 3px; }
+
+    .foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12px; }
+    .foot span { display: inline-flex; align-items: center; gap: 6px; }
+    .foot svg { width: 14px; height: 14px; }
+    .risk { margin: 0; color: var(--ink-3); font-size: 11.5px; opacity: .8; }
+
+    @keyframes ring { 0% { transform: scale(.6); opacity: .8; } 100% { transform: scale(1.8); opacity: 0; } }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 50% { transform: translateX(5px); } 75% { transform: translateX(-3px); } }
+    @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+    .story > *, .card { animation: rise .7s cubic-bezier(.2,.7,.2,1) both; }
+    .story > :nth-child(2) { animation-delay: .08s; } .story > :nth-child(3) { animation-delay: .16s; } .card { animation-delay: .12s; }
+
+    /* ---------- phone ---------- */
+    @media (max-width: 900px) {
+      .stage { grid-template-columns: 1fr; gap: 26px; align-items: start; padding: max(20px, env(safe-area-inset-top)) 18px max(20px, env(safe-area-inset-bottom)); }
+      .story { gap: 22px; }
+      .story .pitch { margin-top: 18px; }
+      h2 { font-size: 42px; }
+      .lede { font-size: 14.5px; margin-top: 12px; }
+      .legend, .risk { display: none; }
+      .session { order: 3; }
+      .card { padding: 26px 20px 20px; }
+      h1 { font-size: 24px; }
+      .veil { background: linear-gradient(180deg, rgba(6,8,13,.75) 0%, rgba(6,8,13,.35) 35%, rgba(6,8,13,.92) 60%); }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
   </style>
 </head>
 <body>
-  <main>
-    <div class="mark" aria-hidden="true">S</div>
-    <p class="eyebrow">Rook Capital</p>
-    <h1>Shiv Algo</h1>
-    <p class="sub">Secure trading operations dashboard</p>
-    <form method="post">
-      <label>Username<input name="username" value="admin" autocomplete="username" required autofocus></label>
-      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-      {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
-      <button type="submit">Sign in</button>
-    </form>
-    <p class="foot">Sessions are private to this browser. Sign out when you are done.</p>
-  </main>
+  <canvas id="market" aria-hidden="true"></canvas>
+  <div class="veil" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <div class="stage">
+    <section class="story">
+      <div class="logo" aria-label="AlphaX">
+        <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="lg-up" x1="6" y1="34" x2="34" y2="6" gradientUnits="userSpaceOnUse"><stop stop-color="#22c3e6"/><stop offset="1" stop-color="#2ee59d"/></linearGradient>
+            <linearGradient id="lg-dn" x1="6" y1="6" x2="34" y2="34" gradientUnits="userSpaceOnUse"><stop stop-color="#9b8cff"/><stop offset="1" stop-color="#6b5cff" stop-opacity=".6"/></linearGradient>
+          </defs>
+          <rect x=".5" y=".5" width="39" height="39" rx="11" fill="#0c1018" stroke="rgba(255,255,255,.14)"/>
+          <path d="M9 12 C 16 14, 22 24, 31 29" stroke="url(#lg-dn)" stroke-width="3.2" stroke-linecap="round"/>
+          <path d="M9 29 C 17 26, 22 16, 31 10" stroke="url(#lg-up)" stroke-width="3.2" stroke-linecap="round"/>
+          <circle cx="20" cy="20" r="3.2" fill="#eafff6"/>
+        </svg>
+        <span class="word">Alpha<span>X</span></span>
+      </div>
+
+      <div class="pitch">
+        <p class="eyebrow"><b>α</b>Rules in. Emotion out.</p>
+        <h2>Catch the <span class="x">cross.</span><br><span class="dim">Skip the noise.</span></h2>
+        <p class="lede">Your bots, option and equity signals, and live risk in one console, running on your own machine.</p>
+        <div class="legend" aria-hidden="true">
+          <span><i style="background:var(--up)"></i>Fast average</span>
+          <span><i style="background:var(--slow)"></i>Slow average</span>
+          <span><i style="background:linear-gradient(90deg,var(--up),var(--down))"></i>Every X is a cross</span>
+        </div>
+      </div>
+
+      <div>
+        <div class="session" id="session" title="By the clock: exchange holidays are not included">
+          <span class="pulse" id="pulse"></span>
+          <span><strong id="status">NSE</strong><small id="status-note">&nbsp;</small></span>
+          <span class="clock" id="clock">--:--<em>IST</em></span>
+        </div>
+        <p class="risk" style="margin-top:14px">Algorithmic trading carries risk. Paper results do not guarantee live results.</p>
+      </div>
+    </section>
+
+    <main class="card">
+      <p class="greet" id="greet">Welcome back</p>
+      <h1>Sign in to AlphaX</h1>
+      <p class="sub">Pick up where your bots left off.</p>
+      <form method="post" id="login">
+        <div class="float">
+          <input id="username" name="username" value="admin" placeholder=" " autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          <label for="username">Username</label>
+        </div>
+        <div class="float">
+          <input id="password" name="password" type="password" placeholder=" " autocomplete="current-password" required autofocus>
+          <label for="password">Password</label>
+          <button type="button" class="eye" id="reveal" aria-label="Show password" aria-pressed="false">
+            <svg class="on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+          </button>
+        </div>
+        <p class="caps" id="caps" role="status"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l7 8h-4v6H9v-6H5z"/></svg>Caps Lock is on</p>
+        {% if error %}<div class="error" role="alert"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>{{ error }}</div>{% endif %}
+        <button type="submit" class="go" id="go"><span id="go-text">Continue</span><span class="spin" aria-hidden="true"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </button>
+      </form>
+      <div class="foot">
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Private session</span>
+        <span>Sign out when you are done</span>
+      </div>
+    </main>
+  </div>
+
+  <script>
+  (function () {
+    /* ---------- form ---------- */
+    var pass = document.getElementById("password"), eye = document.getElementById("reveal"), caps = document.getElementById("caps");
+    eye.addEventListener("click", function () {
+      var show = pass.type === "password";
+      pass.type = show ? "text" : "password";
+      eye.setAttribute("aria-pressed", String(show));
+      eye.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      pass.focus();
+    });
+    function capsCheck(e) { if (e.getModifierState) caps.classList.toggle("on", e.getModifierState("CapsLock")); }
+    pass.addEventListener("keydown", capsCheck); pass.addEventListener("keyup", capsCheck);
+    pass.addEventListener("blur", function () { caps.classList.remove("on"); });
+    document.getElementById("login").addEventListener("submit", function () {
+      var go = document.getElementById("go"); go.disabled = true; document.getElementById("go-text").textContent = "Signing in";
+    });
+
+    /* ---------- IST clock, greeting and NSE session (by the clock; holidays not known) ---------- */
+    var fmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+    var days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    function ist() {
+      var p = {}; fmt.formatToParts(new Date()).forEach(function (x) { p[x.type] = x.value; });
+      return { day: days.indexOf(p.weekday), h: +p.hour % 24, m: +p.minute, s: +p.second };
+    }
+    function span(mins) { var h = Math.floor(mins / 60), m = mins % 60; return (h ? h + "h " : "") + m + "m"; }
+    function tick() {
+      var t = ist(), now = t.h * 60 + t.m, weekday = t.day >= 1 && t.day <= 5;
+      document.getElementById("clock").innerHTML = String(t.h).padStart(2, "0") + ":" + String(t.m).padStart(2, "0") + ":" + String(t.s).padStart(2, "0") + "<em>IST</em>";
+      document.getElementById("greet").textContent = t.h < 12 ? "Good morning" : t.h < 17 ? "Good afternoon" : "Good evening";
+      var state = "", note = "", cls = "";
+      if (weekday && now >= 555 && now < 930) { state = "NSE · Market open"; note = "Closes in " + span(930 - now); cls = "live"; }
+      else if (weekday && now >= 540 && now < 555) { state = "NSE · Pre-open"; note = "Opens in " + span(555 - now); cls = "pre"; }
+      else if (weekday && now < 540) { state = "NSE · Closed"; note = "Opens today 9:15 · in " + span(555 - now); }
+      else {
+        var ahead = t.day === 5 ? 3 : t.day === 6 ? 2 : 1, next = days[(t.day + ahead) % 7];
+        state = "NSE · Closed"; note = "Opens " + (ahead === 1 ? "tomorrow" : next) + " 9:15";
+      }
+      document.getElementById("status").textContent = state;
+      document.getElementById("status-note").textContent = note;
+      document.getElementById("pulse").className = "pulse " + cls;
+    }
+    tick(); setInterval(tick, 1000);
+
+    /* ---------- the market: candles, a fast and a slow average, and an X at every cross ---------- */
+    var canvas = document.getElementById("market"), ctx = canvas.getContext("2d");
+    var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var FAST = 2 / (9 + 1), SLOW = 2 / (26 + 1), W, H, cw, candles = [], offset = 0, lo = null, hi = null, last = 100, drift = 0, regime = 0;
+
+    function next() {
+      if (regime-- <= 0) { drift = (Math.random() - .45) * .9; regime = 18 + Math.random() * 40; }
+      var open = last, body = drift + (Math.random() - .5) * 2.4, close = open + body;
+      var high = Math.max(open, close) + Math.random() * 1.2, low = Math.min(open, close) - Math.random() * 1.2;
+      var prev = candles[candles.length - 1];
+      var fast = prev ? prev.fast + FAST * (close - prev.fast) : close, slow = prev ? prev.slow + SLOW * (close - prev.slow) : close;
+      var cross = prev && Math.sign(fast - slow) !== Math.sign(prev.fast - prev.slow) ? (fast > slow ? 1 : -1) : 0;
+      last = close;
+      candles.push({ o: open, h: high, l: low, c: close, fast: fast, slow: slow, cross: cross, born: performance.now() });
+    }
+    function resize() {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = canvas.clientWidth; H = canvas.clientHeight;
+      canvas.width = W * dpr; canvas.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cw = W < 700 ? 11 : 15;
+      var need = Math.ceil(W / cw) + 4;
+      while (candles.length < need + 40) next();
+    }
+    function y(v) { var top = H * (W < 900 ? .12 : .2), span = H * (W < 900 ? .42 : .6); return top + (hi - v) / (hi - lo) * span; }
+
+    function draw(time) {
+      var visible = Math.ceil(W / cw) + 3, start = Math.max(0, candles.length - visible);
+      var tlo = Infinity, thi = -Infinity;
+      for (var i = start; i < candles.length; i++) { tlo = Math.min(tlo, candles[i].l, candles[i].slow); thi = Math.max(thi, candles[i].h, candles[i].slow); }
+      var pad = (thi - tlo) * .08; tlo -= pad; thi += pad;
+      if (lo === null) { lo = tlo; hi = thi; } else { lo += (tlo - lo) * .04; hi += (thi - hi) * .04; }
+      ctx.clearRect(0, 0, W, H);
+
+      // grid
+      ctx.strokeStyle = "rgba(255,255,255,.035)"; ctx.lineWidth = 1; ctx.beginPath();
+      for (var gy = 0; gy < H; gy += 64) { ctx.moveTo(0, gy + .5); ctx.lineTo(W, gy + .5); }
+      for (var gx = -(offset % 96); gx < W; gx += 96) { ctx.moveTo(gx + .5, 0); ctx.lineTo(gx + .5, H); }
+      ctx.stroke();
+
+      function x(i) { return W - (candles.length - i) * cw - offset + cw * 2.5; }
+      // candles
+      for (i = start; i < candles.length; i++) {
+        var k = candles[i], cx = x(i), up = k.c >= k.o;
+        ctx.strokeStyle = ctx.fillStyle = up ? "rgba(46,229,157,.30)" : "rgba(255,93,122,.26)";
+        ctx.beginPath(); ctx.moveTo(cx + .5, y(k.h)); ctx.lineTo(cx + .5, y(k.l)); ctx.stroke();
+        var top = y(Math.max(k.o, k.c)), h = Math.max(1.5, y(Math.min(k.o, k.c)) - top);
+        ctx.fillRect(cx - cw * .32, top, cw * .64, h);
+      }
+      // averages
+      function line(key, color, width, glow) {
+        ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineJoin = "round"; ctx.shadowColor = color; ctx.shadowBlur = glow;
+        ctx.beginPath();
+        for (var j = start; j < candles.length; j++) { var px = x(j), py = y(candles[j][key]); j === start ? ctx.moveTo(px, py) : ctx.lineTo(px, py); }
+        ctx.stroke(); ctx.restore();
+      }
+      line("slow", "rgba(155,140,255,.75)", 2, 8);
+      line("fast", "rgba(46,229,157,.9)", 2.2, 12);
+      // an X at every cross
+      for (i = start + 1; i < candles.length; i++) {
+        var c = candles[i]; if (!c.cross) continue;
+        var a = candles[i - 1], d1 = a.fast - a.slow, d2 = c.fast - c.slow, f = d1 / (d1 - d2);
+        var px = x(i - 1) + cw * f, py = y(a.slow + (c.slow - a.slow) * f);
+        var age = Math.min(1, (time - c.born) / 600), col = c.cross > 0 ? "46,229,157" : "255,93,122";
+        var g = ctx.createRadialGradient(px, py, 0, px, py, 26);
+        g.addColorStop(0, "rgba(" + col + ",.45)"); g.addColorStop(1, "rgba(" + col + ",0)");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, 26, 0, 7); ctx.fill();
+        var s = 6 * (still ? 1 : age);
+        ctx.strokeStyle = "rgba(" + col + ",.95)"; ctx.lineWidth = 2.2; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(px - s, py - s); ctx.lineTo(px + s, py + s); ctx.moveTo(px + s, py - s); ctx.lineTo(px - s, py + s); ctx.stroke();
+      }
+      // last price
+      var lastK = candles[candles.length - 1], lx = x(candles.length - 1), ly = y(lastK.c);
+      ctx.setLineDash([3, 5]); ctx.strokeStyle = "rgba(238,241,246,.22)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(lx, ly + .5); ctx.lineTo(W, ly + .5); ctx.stroke(); ctx.setLineDash([]);
+      var pulse = still ? 0 : (time % 1600) / 1600;
+      ctx.fillStyle = "rgba(238,241,246," + (.35 * (1 - pulse)) + ")"; ctx.beginPath(); ctx.arc(lx, ly, 4 + pulse * 12, 0, 7); ctx.fill();
+      ctx.fillStyle = "#eef1f6"; ctx.beginPath(); ctx.arc(lx, ly, 3.2, 0, 7); ctx.fill();
+    }
+
+    var prevTime = null;
+    function frame(time) {
+      if (prevTime !== null) {
+        offset += Math.min(64, time - prevTime) * .022;            // ~22 px a second
+        while (offset >= cw) { offset -= cw; next(); if (candles.length > 600) candles.splice(0, candles.length - 400); }
+      }
+      prevTime = time; draw(time); requestAnimationFrame(frame);
+    }
+    resize();
+    for (var w = 0; w < 120; w++) next();                            // a history with a few crosses already on screen
+    // resizing clears the canvas: with motion off nothing else would redraw it
+    window.addEventListener("resize", function () { resize(); if (still) { lo = null; draw(performance.now() + 1e6); } });
+    if (still) draw(performance.now() + 1e6); else requestAnimationFrame(frame);
+  })();
+  </script>
 </body>
 </html>

@@ -51,7 +51,7 @@ export function App() {
 
   useEffect(() => {
     const titles: Record<Route, string> = { overview: "Dashboard", strategies: "Strategies", console: "Live console", books: "Trading books", chain: "Option chain", scanner: "Scanner", advisory: "Advisory", backtest: "Backtest", paperbot: "Paper bots", watchlist: "Watchlist" };
-    document.title = `${titles[route]} · Shiv Algo`;
+    document.title = `${titles[route]} · AlphaX`;
   }, [route]);
 
   const toggle = () => {
@@ -85,7 +85,7 @@ export function App() {
       {dialog?.kind === "broker" && <BrokerDialog initialBroker={dialog.broker} />}
       {dialog?.kind === "bookDetails" && <BookDetails tab={dialog.tab} rowKey={dialog.key} />}
       {dialog?.kind === "stoploss" && <StoplossDialog row={dialog.row} />}
-      {dialog?.kind === "analyzer" && <PositionAnalyzer groupKey={dialog.groupKey} />}
+      {dialog?.kind === "analyzer" && <PositionAnalyzer groupKey={dialog.groupKey} paper={dialog.paper} />}
       {dialog?.kind === "dhanDetails" && <DhanDetails brokerId={dialog.brokerId} />}
     </div>
   );

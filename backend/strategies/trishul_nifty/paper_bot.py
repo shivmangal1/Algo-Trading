@@ -50,6 +50,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 sys.path.insert(0, str(BACKEND_DIR / "scripts"))
 
 from indian_time import now_ist  # noqa: E402
+from strategies.session_control import SessionControl  # noqa: E402
 
 OUT_DIR = Path(os.getenv("TRISHUL_PAPER_DIR") or ROOT_DIR / "paper_trading" / "trishul_nifty")
 API = "https://api.kite.trade"
@@ -208,7 +209,8 @@ class State:
         }
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        temporary.replace(path)
+        from atomic_file import replace_file
+        replace_file(temporary, path)
 
     def unrealized(self) -> float:
         return sum((leg.last - leg.entry) * leg.side * leg.qty for leg in self.legs)
@@ -296,7 +298,7 @@ def fill_price(quote: dict, side: str) -> float:
 
 # ===================================================================== bot
 
-class PaperBot:
+class PaperBot(SessionControl):
     def __init__(self, kite: Kite, out_dir: Path = OUT_DIR) -> None:
         self.kite = kite
         self.out = out_dir
@@ -536,14 +538,20 @@ class PaperBot:
         if today.weekday() >= 5:
             self.log("Weekend: nothing to do.")
             return
+        self.clear_stop_request()
         self.log("Session started (paper trading, virtual money, no real orders).")
         while now_ist().time() < dt_time(9, 16):
+            if self.stop_requested():
+                return
             time.sleep(20)
         if not self.market_open_today(today):
             self.log("No trading today (holiday): spot price was not updated.")
             return
         last_mark = 0.0
         while now_ist().time() < MARKET_CLOSE:
+            if self.stop_requested():
+                self.mark_live()
+                return
             try:
                 if now_ist().time() >= ENTRY_TIME and roll_due(today, self.state.last_roll_month):
                     self.rollover(today)

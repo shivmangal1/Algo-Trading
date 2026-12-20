@@ -403,3 +403,7 @@ https://shiv.rookcapital.in/broker/callback |
 changed to
 
 http://127.0.0.1:5094/broker/callback
+
+cd "C:\Shiv\new 2026\Algo-Trading"
+.\venv\Scripts\Activate.ps1
+python run.py

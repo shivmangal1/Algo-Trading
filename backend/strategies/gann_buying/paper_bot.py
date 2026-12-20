@@ -58,6 +58,7 @@ if str(BACKEND_DIR) not in sys.path:
 from indian_time import now_ist  # noqa: E402
 from indicator.alpha import Candle, compute_alpha  # noqa: E402
 from indicator.linear_gann import LEVELS, gann_zone  # noqa: E402
+from strategies.session_control import SessionControl  # noqa: E402
 from strategies.nifty_intraday.paper_bot import (  # noqa: E402  (candles and contract picking, shared)
     TIMEFRAME_MIN, CandleBuilder, bucket, pick_option, yahoo_candles,
 )
@@ -66,7 +67,6 @@ from strategies.trishul_nifty.paper_bot import (  # noqa: E402  (read-only Zerod
 )
 
 OUT_DIR = Path(os.getenv("GANN_BUYING_PAPER_DIR") or ROOT_DIR / "paper_trading" / "gann_buying")
-STOP_FILE = "stop.request"       # written by the dashboard's Stop button: the session ends at the next poll
 CAPITAL = 100_000.0              # virtual money: one bought ATM lot costs roughly Rs 8,000-15,000
 LOTS = 1
 REGAIN_LOOKBACK = 75             # "regained": a close on the other side of the level in the last 75 candles (1 session)
@@ -270,7 +270,8 @@ class State:
                    "saved_at": now_ist().isoformat(timespec="seconds")}
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
-        temporary.replace(path)
+        from atomic_file import replace_file
+        replace_file(temporary, path)
 
     def unrealized(self) -> float:
         return sum((leg.last - leg.entry) * leg.side * leg.qty for leg in self.legs)
@@ -281,7 +282,7 @@ class State:
 
 # ===================================================================== bot
 
-class GannBuyingBot:
+class GannBuyingBot(SessionControl):
     def __init__(self, kite: Kite, out_dir: Path = OUT_DIR) -> None:
         self.kite = kite
         self.out = out_dir
@@ -455,15 +456,6 @@ class GannBuyingBot:
         self.mark_live(spot)
         self.log(f"END OF DAY: {self.state.trades_today} trades, equity Rs {equity:,.0f} ({row['return_pct']:+.2f}%).")
 
-    def stop_requested(self) -> bool:
-        """The dashboard's Stop button asked this session to end. An open option stays open (Exit closes it)."""
-        flag = self.out / STOP_FILE
-        if not flag.exists():
-            return False
-        flag.unlink(missing_ok=True)
-        self.log("STOPPED from the dashboard. An open position is kept; nothing is checked until the bot runs again.")
-        return True
-
     def run_session(self) -> None:
         today = now_ist().date()
         if today.weekday() >= 5 or now_ist().time() >= MARKET_CLOSE:
@@ -471,7 +463,7 @@ class GannBuyingBot:
             return
         if self.state.day != today.isoformat():
             self.state.day, self.state.trades_today = today.isoformat(), 0
-        (self.out / STOP_FILE).unlink(missing_ok=True)       # an old request must not stop a new session
+        self.clear_stop_request()
         self.log("Session started (Gann Buying: NIFTY option buying, paper trading, virtual money, no real orders).")
         while now_ist().time() < MARKET_OPEN:
             if self.stop_requested():

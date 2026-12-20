@@ -3534,8 +3534,6 @@ PAPER_BOT_DIRS = {
     "trishul": Path(PROJECT_ROOT) / "paper_trading" / "trishul_nifty",
     "future-rollover": Path(PROJECT_ROOT) / "paper_trading" / "future_rollover",
     "alpha-green": Path(PROJECT_ROOT) / "paper_trading" / "alpha_green",
-    # Test account: the same ALPHA green rules checked every minute (started by hand, never scheduled).
-    "alpha-green-1m": Path(PROJECT_ROOT) / "paper_trading" / "alpha_green_1m",
     # NIFTY intraday option selling on 5-minute candles (started by hand for now).
     "nifty-intraday": Path(PROJECT_ROOT) / "paper_trading" / "nifty_intraday",
     # Blaze Butterfly: weekly NIFTY put butterfly entered on Monday at 3:20 pm (started by hand for now).
@@ -3707,21 +3705,32 @@ def paper_bot_create_schedule(bot: str):
 
 
 # ---------------------------------------------------------------- start / stop / exit from the dashboard
-# Bots that can be started and stopped from their page. "paper" = virtual money; "live" = REAL Zerodha orders.
+# Every bot can be started, stopped and exited from the dashboard, the same way. "paper" = virtual money;
+# "live" = REAL Zerodha orders. script: run with no arguments = today's session (what the 9:00 task runs).
 # exit: the command that closes every open leg (close_all.py for paper, the live bot's own --exit for live).
+# Stop: the bot reads STOP_FILE every poll (strategies/session_control.py); after 15 s it is killed.
+def _paper_control(bot: str, folder: str) -> dict:
+    return {"script": f"backend/strategies/{folder}/paper_bot.py", "mode": "paper",
+            "exit": ["backend/strategies/close_all.py", bot], "exit_timeout": 120}
+
+
+def _live_control(folder: str, exit_timeout: int) -> dict:
+    script = f"backend/strategies/{folder}/live_bot.py"
+    return {"script": script, "mode": "live", "exit": [script, "--exit"], "exit_timeout": exit_timeout}
+
+
 PAPER_BOT_CONTROLS = {
-    "straddle-trend": {"script": "backend/strategies/straddle_trend/paper_bot.py", "mode": "paper",
-                       "exit": ["backend/strategies/close_all.py", "straddle-trend"], "exit_timeout": 120},
-    "gann-buying": {"script": "backend/strategies/gann_buying/paper_bot.py", "mode": "paper",
-                    "exit": ["backend/strategies/close_all.py", "gann-buying"], "exit_timeout": 120},
-    "straddle-trend-live": {"script": "backend/strategies/straddle_trend/live_bot.py", "mode": "live",
-                            "exit": ["backend/strategies/straddle_trend/live_bot.py", "--exit"], "exit_timeout": 420},
-    "weekly-earning": {"script": "backend/strategies/weekly_earning/paper_bot.py", "mode": "paper",
-                       "exit": ["backend/strategies/close_all.py", "weekly-earning"], "exit_timeout": 120},
-    "weekly-earning-live": {"script": "backend/strategies/weekly_earning/live_bot.py", "mode": "live",
-                            "exit": ["backend/strategies/weekly_earning/live_bot.py", "--exit"], "exit_timeout": 600},
+    **{bot: _paper_control(bot, folder) for bot, folder in {
+        "trishul": "trishul_nifty", "future-rollover": "future_rollover", "alpha-green": "alpha",
+        "nifty-intraday": "nifty_intraday", "blaze-butterfly": "blaze_butterfly", "om": "om",
+        "gann-buying": "gann_buying", "delta-calendar": "delta_calendar", "straddle-trend": "straddle_trend",
+        "weekly-earning": "weekly_earning",
+    }.items()},
+    "straddle-trend-live": _live_control("straddle_trend", 420),
+    "weekly-earning-live": _live_control("weekly_earning", 600),
 }
-PAPER_BOT_STOP_FILE = "stop.request"         # read by the bot every poll (strategies/straddle_trend/paper_bot.py)
+assert set(PAPER_BOT_CONTROLS) == set(PAPER_BOT_DIRS), "every bot needs a start/stop control"
+PAPER_BOT_STOP_FILE = "stop.request"         # = strategies/session_control.py STOP_FILE, read by every bot each poll
 PAPER_BOT_HALT_FILE = "halt.json"            # written by a live bot after a failed order (strategies/straddle_trend/live_bot.py)
 _PYTHON_PROCESSES: tuple[float, list[dict]] = (0.0, [])
 _PYTHON_PROCESSES_LOCK = threading.Lock()
@@ -3757,7 +3766,7 @@ def _paper_bot_process(bot: str, max_age: float = 5.0) -> dict:
     needle = control["script"].replace("/", "\\").lower()
     matches = [row for row in _python_processes(max_age)
                if needle in str(row.get("CommandLine") or "").replace("/", "\\").lower()
-               and not re.search(r"--(check|report|sim|exit)\b", str(row.get("CommandLine") or ""))]
+               and not re.search(r"--(check|report|sim|replay|exit|scan|test-now|restore|buy)\b", str(row.get("CommandLine") or ""))]   # one-off commands, not a session
     ids = {row.get("ProcessId") for row in matches}
     top = [row for row in matches if row.get("ParentProcessId") not in ids]
     started = min((str(row.get("Started") or "") for row in top), default="") or None
@@ -3919,11 +3928,6 @@ PAPER_BOT_RECORDS = {
         capital=1000000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "alpha_green" / "fno_10slots",
         periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
         paper_dir=PAPER_BOT_DIRS["alpha-green"],
-    ),
-    "alpha-green-1m": RecordSource(         # same rules: the daily backtest, then this test account's paper days
-        capital=1000000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "alpha_green" / "fno_10slots",
-        periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
-        paper_dir=PAPER_BOT_DIRS["alpha-green-1m"],
     ),
     "nifty-intraday": RecordSource(         # no backtest (no intraday option history): paper days only
         capital=200000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "nifty_intraday" / "none",
@@ -4785,7 +4789,7 @@ def _start_paper_bot_alerts():
     from dashboard_backend import alerts
 
     names = {"trishul": "Trishul", "future-rollover": "Future Rollover", "alpha-green": "ALPHA green",
-             "alpha-green-1m": "ALPHA green 1-min", "nifty-intraday": "NIFTY Intraday", "blaze-butterfly": "Blaze Butterfly",
+             "nifty-intraday": "NIFTY Intraday", "blaze-butterfly": "Blaze Butterfly",
              "om": "OM", "gann-buying": "Gann Buying", "delta-calendar": "Delta Calendar", "straddle-trend": "Straddle Trend",
              "straddle-trend-live": "Straddle Trend LIVE (real orders)", "weekly-earning": "Weekly Earning",
              "weekly-earning-live": "Weekly Earning LIVE (real orders)"}

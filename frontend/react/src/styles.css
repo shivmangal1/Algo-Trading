@@ -464,7 +464,8 @@ tr:hover .sc-chart, .sc-chart:focus-visible { opacity: 1; }
 .adv-auto { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
 .sc-zone-help { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .sc-zone { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; white-space: nowrap; }
-.sc-zone.super { background: var(--good); color: #04220f; }
+/* white on a deep green: readable in both themes (the old dark text vanished on light mode's dark green) */
+.sc-zone.super { background: linear-gradient(135deg, #16a34a, #15803d); color: #fff; box-shadow: 0 0 0 1px rgba(22, 163, 74, .35), 0 1px 6px -1px rgba(22, 163, 74, .45); }
 .sc-zone.bull { background: var(--good-soft); color: var(--good); }
 .sc-zone.mild { background: var(--surface-3); color: var(--ink-2); }
 

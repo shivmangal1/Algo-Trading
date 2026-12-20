@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { createPortal } from "react-dom";
 import { EquityChart, type EquityPoint } from "../components/EquityChart";
 import { GapRisk } from "../components/GapRisk";
-import { IconChevronLeft, IconExit, IconLink, IconPlay, IconRefresh, IconStop } from "../components/icons";
+import { IconChevronLeft, IconExit, IconLink, IconPlay, IconPulse, IconRefresh, IconStop } from "../components/icons";
 import { MonthGrid } from "../components/MonthGrid";
 import { RecordChart } from "../components/RecordChart";
 import { Alert, ModeBadge, Overlay, Segmented, Spinner } from "../components/ui";
@@ -13,6 +13,7 @@ import {
   priceAge, rupees, signedPercent, signedRupees, timeLabel, tradeEvents,
   type BotData, type BotId, type BotRecord, type Leg, type Live, type Status,
 } from "../lib/paperbot";
+import type { BookRow } from "../lib/types";
 import { useStore } from "../state/store";
 
 // Paper bots: NIFTY and stock swing strategies trading virtual money on live prices.
@@ -80,7 +81,6 @@ function nextStep(id: BotId, data: BotData | undefined): string {
     return state?.legs.length ? `Holding the ${dayLabel(parseIst(state.expiry || ""))} butterfly · exits at ±1% (${signedMoney(state.target || 0)}) or 3:16 pm the day before expiry`
       : `Next butterfly ${dayLabel(nextMonday(), true)} 3:16 pm`;
   }
-  if (id === "alpha-green-1m") return `Checks every minute while running · ${state?.legs.length || 0}/${state?.slots || 10} stocks held`;
   if (id === "alpha-green") {
     return `Next check ${dayLabel(nextDecision(state?.last_decision), true)} 3:20 pm · ${state?.legs.length || 0}/${state?.slots || 10} stocks held`;
   }
@@ -181,7 +181,7 @@ function RowAction({ id, data, onChange }: { id: BotId; data?: BotData; onChange
   const act = async (action: "start" | "stop") => {
     if (action === "stop" && !await confirm({
       title: `Stop ${BOTS[id].short}?`,
-      message: legs ? `It stops watching the market. Its ${legs} open legs stay open. ${RUN_NOTES[id]?.stopped || ""}` : "It stops watching the market. Nothing is open.",
+      message: legs ? `It stops watching the market. Its ${legs} open ${positionWord(id)} stay open. ${runNotes(id).stopped}` : "It stops watching the market. Nothing is open.",
       confirmLabel: "Stop bot", danger: true,
     })) return;
     setBusy(true);
@@ -540,7 +540,6 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
     const signals = data.signals;
     headline = legs.length
       ? <>Holding <b>{legs.length} of {slots}</b> stocks. Open P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>{state?.cash != null ? <>, cash {money(state.cash)}</> : null}.</>
-      : id === "alpha-green-1m" ? <>No stocks held yet. While it runs, it checks <b>every minute</b>.</>
       : <>No stocks held yet. The next check is <b>{dayLabel(nextDecision(state?.last_decision), true)}</b> at 3:20 pm.</>;
     body = signals ? (
       <>
@@ -549,7 +548,7 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
         {signals.bought.length ? `Bought ${signals.bought.join(", ")}. ` : "Nothing new to buy. "}
         {signals.waiting.length ? `${signals.waiting.length} more qualified but no slot was free: ${signals.waiting.slice(0, 8).map(item => item.symbol).join(", ")}${signals.waiting.length > 8 ? "…" : ""}.` : ""}
       </>
-    ) : <>{id === "alpha-green-1m" ? "Every minute" : "At 3:20 pm"} it checks the Cash scanner stocks: it sells closes more than 1% below the 50 EMA, then buys ALPHA green stocks with RSI above 60.</>;
+    ) : <>At 3:20 pm it checks the Cash scanner stocks: it sells closes more than 1% below the 50 EMA, then buys ALPHA green stocks with RSI above 60.</>;
     const nearest = legs.filter(leg => leg.exit_level).map(leg => ({ leg, gap: (leg.last / leg.exit_level! - 1) * 100 })).sort((a, b) => a.gap - b.gap).slice(0, 3);
     meter = nearest.length ? (
       <ul className="pb-body">
@@ -613,7 +612,28 @@ function PriceNote({ live, prefix = "" }: { live: Live | null | undefined; prefi
   return <span className={age.stale ? "negative" : undefined} title={age.stale ? "These prices are not current" : undefined}>{prefix}{age.stale ? `⚠ ${age.text}` : age.text}</span>;
 }
 
-function Positions({ legs, live }: { legs: Leg[]; live?: Live | null }) {
+/** The bot's NIFTY futures and options as broker-style position rows, for the payoff analyzer. */
+function analyzerRows(legs: Leg[]): BookRow[] {
+  return legs.filter(leg => leg.kind !== "EQ").map(leg => ({
+    source: "paper", exchange: "NFO", product: "NRML", trade_id: leg.role, tradingsymbol: leg.symbol,
+    quantity: leg.side * leg.qty, average_price: leg.entry, last_price: leg.last, pnl: legPnl(leg),
+  }));
+}
+
+/** Opens the payoff analyzer (the Books page's) on a bot's futures and options. Nothing for a stocks-only bot. */
+function AnalyzeButton({ legs, title }: { legs: Leg[]; title: string }) {
+  const { openDialog } = useStore();
+  const rows = analyzerRows(legs);
+  if (!rows.length) return null;
+  return (
+    <button type="button" className="btn sm ghost pa-analyze" title="Payoff, breakevens and Greeks for these positions"
+      onClick={() => openDialog({ kind: "analyzer", groupKey: "", paper: { title, rows } })}>
+      <IconPulse size={14} />Analyze
+    </button>
+  );
+}
+
+function Positions({ legs, live, title }: { legs: Leg[]; live?: Live | null; title: string }) {
   const groups: [string, Leg[]][] = [
     ["Stocks", legs.filter(leg => leg.kind === "EQ")],
     ["Futures", legs.filter(leg => leg.kind === "FUT")],
@@ -622,7 +642,9 @@ function Positions({ legs, live }: { legs: Leg[]; live?: Live | null }) {
   const stocks = legs.length > 0 && legs.every(leg => leg.kind === "EQ");
   return (
     <section className="card" aria-label="Open positions">
-      <div className="card-head"><div><h2>Open positions</h2><p>{legs.length ? <PriceNote live={live} prefix={`${legs.length} ${stocks ? "stocks" : "legs"} · `} /> : "Nothing open"}</p></div></div>
+      <div className="card-head"><div><h2>Open positions</h2><p>{legs.length ? <PriceNote live={live} prefix={`${legs.length} ${stocks ? "stocks" : "legs"} · `} /> : "Nothing open"}</p></div>
+        <AnalyzeButton legs={legs} title={title} />
+      </div>
       {legs.length ? (
         <div className="table-wrap">
           <table className="data pb-table">
@@ -767,6 +789,7 @@ function FnoBar({ id, data }: { id: BotId; data: BotData }) {
       <div><span>P&amp;L (FUT/OPT : Open Positions)</span><b className={`num ${pnlTone(total)}`}>{signedMoney(total)}</b></div>
       <div><span>Day's Gain/Loss</span><b className={`num ${pnlTone(dayGain)}`}>{dayGain == null ? "—" : signedMoney(dayGain)}</b></div>
       <small className="muted">{legs.length ? <PriceNote live={data.live} prefix={`${legs.length} legs · `} /> : "Nothing open"}</small>
+      <AnalyzeButton legs={legs} title={BOTS[id].short} />
     </div>
   );
 }
@@ -1146,7 +1169,7 @@ function StockGroup({ id, data, link = false }: { id: BotId; data: BotData; link
             </tbody>
           </table>
         </div>
-      ) : <div className="empty ap-empty"><span>No stock held. {id === "alpha-green-1m" ? "Every minute while it runs" : "At 3:20 pm"} it buys Cash scanner stocks that turn ALPHA green with RSI above 60.</span></div>}
+      ) : <div className="empty ap-empty"><span>No stock held. At 3:20 pm it buys Cash scanner stocks that turn ALPHA green with RSI above 60.</span></div>}
     </div>
   );
 }
@@ -1413,7 +1436,7 @@ function LaunchWindow({ id, record, broker, onBroker, onClose }: {
   const { name } = DEPLOY[broker];
   const connected = accountOf(broker);
   const days = record?.paper.days ?? 0;
-  const ownBacktest = Boolean(record?.backtest.start) && id !== "alpha-green-1m";     // the 1-minute test borrows another bot's backtest
+  const ownBacktest = Boolean(record?.backtest.start);
   const result = ownBacktest ? record?.total.pct : days ? record?.paper.pct : undefined;
   const fall = ownBacktest ? Math.abs(record?.max_drawdown.pnl ?? 0) : 0;
   const steps: { title: string; detail: ReactNode; done: boolean }[] = [
@@ -1470,7 +1493,7 @@ const FAMILIES: Record<Family, { label: string; filter: string }> = {
   stocks: { label: "Stocks", filter: "Stocks" },
 };
 const FAMILY: Record<BotId, Family> = {
-  trishul: "futures", "future-rollover": "futures", "alpha-green": "stocks", "alpha-green-1m": "stocks",
+  trishul: "futures", "future-rollover": "futures", "alpha-green": "stocks",
   "nifty-intraday": "intraday", "gann-buying": "intraday",
   "blaze-butterfly": "options", om: "options", "delta-calendar": "options", "straddle-trend": "options",
   "straddle-trend-live": "options", "weekly-earning": "options", "weekly-earning-live": "options",
@@ -1569,6 +1592,18 @@ RUN_NOTES["weekly-earning"] = {
 };
 RUN_NOTES["weekly-earning-live"] = RUN_NOTES["weekly-earning"];
 
+/** The bot's own notes, or generic ones from its profile: every bot is started and stopped the same way. */
+function runNotes(id: BotId) {
+  return RUN_NOTES[id] || {
+    running: `${BOTS[id].cadence}. Stopping keeps the positions open.`,
+    flat: `Start it to watch the market today (${BOTS[id].cadence.toLowerCase()}).`,
+    stopped: "Nothing watches its exits until it runs again.",
+  };
+}
+
+/** "legs" for derivatives bots, "stocks" for the stock bot, in start/stop messages. */
+const positionWord = (id: BotId) => (BOTS[id].market === "stock" ? "stocks" : "legs");
+
 /** What each live account's Start confirmation says: its first orders, its order tag, margin and risk. */
 const LIVE_TEXT: Partial<Record<BotId, { entry: string; tag: string; margin: string; risk: string }>> = {
   "straddle-trend-live": {
@@ -1590,7 +1625,7 @@ function canStartToday(now = new Date()): boolean {
     || (session.label === "Market closed" && Number(now.toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hourCycle: "h23" })) < 9);
 }
 
-/** Start, stop and exit the bot's session, as on the Strategies page. Only for bots the backend can control.
+/** Start, stop and exit the bot's session, as on the Strategies page: the same panel for every bot, paper or live.
  *  The Mode switch moves between the strategy's paper page and its live page; each page runs its own bot. */
 function BotControl({ id, data, onChange }: { id: BotId; data?: BotData; onChange: () => void }) {
   const { confirm, toast, data: dashboard } = useStore();
@@ -1652,7 +1687,7 @@ function BotControl({ id, data, onChange }: { id: BotId; data?: BotData; onChang
     if (!await confirm({
       title: `Stop ${BOTS[id].short}?`,
       message: legs
-        ? `The bot stops watching the market. Its ${legs} open legs stay open. ${RUN_NOTES[id]?.stopped || ""} Use Exit to close them.`
+        ? `The bot stops watching the market. Its ${legs} open ${positionWord(id)} stay open. ${runNotes(id).stopped} Use Exit to close them.`
         : "The bot stops watching the market. Nothing is open.",
       confirmLabel: "Stop bot", danger: true,
     })) return;
@@ -1673,14 +1708,14 @@ function BotControl({ id, data, onChange }: { id: BotId; data?: BotData; onChang
 
   const summary = halt ? <>HALTED{halt.time ? ` since ${timeLabel(parseIst(halt.time))}` : ""}</>
     : running ? <>Running {live ? "LIVE with real orders" : "in paper mode"}{since ? ` since ${since}` : ""}</>
-    : legs ? <>Stopped with {legs} legs open</> : <>Stopped · nothing open</>;
-  const notes = RUN_NOTES[id];
+    : legs ? <>Stopped with {legs} {positionWord(id)} open</> : <>Stopped · nothing open</>;
+  const notes = runNotes(id);
   const autoStart = live ? " Live has no auto-start: start it every trading day."
     : nextRun ? ` Auto-start: ${nextRun}.` : " No auto-start: start it every trading day, or create the 9:00 auto-start under Technical details.";
   const detail = halt ? halt.reason
-    : running ? notes?.running || "Stopping keeps the positions open."
-    : legs ? `${notes?.stopped || ""}${autoStart}`
-    : `${startable ? notes?.flat || "" : "Market closed for today."}${autoStart}`;
+    : running ? notes.running
+    : legs ? `${notes.stopped}${autoStart}`
+    : `${startable ? notes.flat : "Market closed for today."}${autoStart}`;
   const blocked = running ? "Already running" : halt ? "Halted: clear the halt first" : !startable ? "The market is closed for today"
     : live && !zerodha ? "Log in to Zerodha first" : live && !understood ? "Tick the box above first" : "";
 
@@ -1689,7 +1724,7 @@ function BotControl({ id, data, onChange }: { id: BotId; data?: BotData; onChang
       <div className="head">
         <div className="title">
           <span className="glyph" aria-hidden="true">{BOTS[id].mark}</span>
-          <div><h3>Run this bot</h3><small>{BOTS[id].market} · NFO options and futures{live ? " · REAL orders" : " · virtual money"}</small></div>
+          <div><h3>Run this bot</h3><small>{BOTS[id].market === "stock" ? "NSE stocks · delivery" : `${BOTS[id].market} · NFO options and futures`}{live ? " · REAL orders" : " · virtual money"}</small></div>
         </div>
         <span className={`badge ${halt ? "bad" : running ? "good" : ""}`}>{running ? <span className="dot good pulse" /> : null}{halt ? "halted" : running ? "running" : "stopped"}</span>
       </div>
@@ -1866,7 +1901,6 @@ const SHAPES: Record<BotId, { good: number[]; bad: number[] }> = {
   trishul: { good: [20, 26, 24, 33, 31, 40, 38, 47, 45, 55, 53, 62, 70], bad: [30, 36, 34, 48, 56, 60, 46, 40, 30, 34, 26, 30, 22] },
   "future-rollover": { good: [42, 50, 44, 52, 46, 51, 43, 50, 45, 52, 47, 50, 46], bad: [40, 42, 40, 44, 43, 50, 58, 66, 72, 80, 84, 90, 94] },
   "alpha-green": { good: [18, 22, 27, 25, 32, 38, 36, 44, 50, 48, 57, 63, 72], bad: [44, 50, 42, 52, 40, 49, 38, 50, 41, 47, 30, 42, 36] },
-  "alpha-green-1m": { good: [18, 22, 27, 25, 32, 38, 36, 44, 50, 48, 57, 63, 72], bad: [44, 50, 42, 52, 40, 49, 38, 50, 41, 47, 30, 42, 36] },
   "nifty-intraday": { good: [30, 31, 30, 33, 38, 44, 49, 55, 60, 64, 68, 72, 75], bad: [40, 52, 44, 58, 42, 60, 38, 56, 40, 62, 36, 54, 42] },
   "blaze-butterfly": { good: [55, 53, 54, 51, 52, 49, 50, 47, 48, 46, 47, 45, 46], bad: [50, 52, 49, 56, 62, 70, 78, 84, 88, 80, 72, 64, 22] },
   "delta-calendar": { good: [50, 53, 49, 52, 47, 50, 46, 51, 48, 52, 49, 50, 48], bad: [52, 50, 54, 48, 40, 34, 28, 30, 24, 20, 16, 18, 12] },
@@ -1993,7 +2027,7 @@ export function PaperBotPage() {
   const [view, setView] = useState<"rows" | "cards">(() => (localStorage.getItem("pb-view") === "cards" ? "cards" : "rows"));
   const changeView = (next: "rows" | "cards") => { setView(next); localStorage.setItem("pb-view", next); };
 
-  const totals = paperIds.filter(id => id !== "alpha-green-1m").reduce((sum, id) => {   // virtual money only: no test or live account
+  const totals = paperIds.reduce((sum, id) => {   // virtual money only: no live account
     const value = account(id, all[id]);
     return { capital: sum.capital + value.capital, change: sum.change + value.change, today: sum.today + (todayPnl(id, all[id]) || 0) };
   }, { capital: 0, change: 0, today: 0 });
@@ -2038,7 +2072,7 @@ export function PaperBotPage() {
             {isAlphaBot(selected) ? <StockPositions id={selected} data={data} />
               : selected === "trishul" ? <><FnoPositions data={data} /><StopRecord data={data} /></>
               : selected === "future-rollover" ? <><RolloverPositions data={data} /><RolloverRecord data={data} /></>
-              : <Positions legs={data.state?.legs || []} live={data.live} />}
+              : <Positions legs={data.state?.legs || []} live={data.live} title={BOTS[selected].short} />}
             <LiveLog data={data} />
             <Activity data={data} />
           </div>
