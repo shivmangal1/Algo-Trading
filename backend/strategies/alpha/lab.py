@@ -8,7 +8,7 @@ A request (all optional except symbols):
     {"symbols": ["RELIANCE"], "start": "2022-01-01", "end": "2026-12-08",
      "entry": [{"type": "alpha_green"}, {"type": "rsi_above", "value": 60}],
      "exit": {"emaLength": 50, "emaBuffer": 1, "stopLoss": null, "target": null, "trailing": null,
-              "maxDays": null, "onEntryFail": false},
+              "maxDays": null, "onEntryFail": false, "psar": false, "psarStep": 0.02, "psarMax": 0.2},
      "freshSignal": false, "capital": 100000, "costs": true, "detail": true}
 """
 
@@ -104,6 +104,53 @@ def build_check(spec: dict) -> Check:
     raise ValueError(f"Unknown condition: {kind or '(empty)'}")
 
 
+# ===================================================================== Parabolic SAR
+
+def parabolic_sar(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float],
+                  start: float = 0.02, inc: float = 0.02, maximum: float = 0.2) -> list[tuple[float | None, bool | None, float | None]]:
+    """TradingView's ta.sar, bar by bar: (dot, dots below price?, stop hit today).
+
+    stop hit today = the SAR level the price fell through on the bar the dots flipped from below to above
+    the price (a long position's stop for that day), else None.
+    """
+    n = len(highs)
+    out: list[tuple[float | None, bool | None, float | None]] = [(None, None, None)] * n
+    if n < 2:
+        return out
+    result = max_min = acceleration = 0.0
+    below = False
+    for i in range(1, n):
+        first_trend_bar = False
+        if i == 1:
+            if closes[1] > closes[0]:
+                below, max_min, result = True, highs[1], lows[0]
+            else:
+                below, max_min, result = False, lows[1], highs[0]
+            first_trend_bar = True
+            acceleration = start
+        result = result + acceleration * (max_min - result)
+        stop_hit = None
+        if below:
+            if result > lows[i]:                   # long stop hit: dots flip above the price
+                stop_hit = result
+                first_trend_bar, below = True, False
+                result, max_min, acceleration = max(highs[i], max_min), lows[i], start
+        elif result < highs[i]:
+            first_trend_bar, below = True, True
+            result, max_min, acceleration = min(lows[i], max_min), highs[i], start
+        if not first_trend_bar:
+            if below and highs[i] > max_min:
+                max_min, acceleration = highs[i], min(acceleration + inc, maximum)
+            elif not below and lows[i] < max_min:
+                max_min, acceleration = lows[i], min(acceleration + inc, maximum)
+        if below:
+            result = min(result, lows[i - 1], lows[i - 2] if i > 1 else lows[i - 1])
+        else:
+            result = max(result, highs[i - 1], highs[i - 2] if i > 1 else highs[i - 1])
+        out[i] = (result, below, stop_hit)
+    return out
+
+
 # ===================================================================== settings
 
 @dataclass
@@ -115,6 +162,9 @@ class Exits:
     trailing: float | None = None    # percent below the highest high since entry
     max_days: int | None = None      # trading days held
     on_entry_fail: bool = False      # sell when the entry conditions stop holding
+    psar: bool = False               # stop at the Parabolic SAR: sell when the price falls through the dots
+    psar_step: float = 0.02          # TradingView's start and increment
+    psar_max: float = 0.2
 
 
 @dataclass
@@ -151,8 +201,11 @@ def parse(payload: dict) -> Settings:
                   stop_loss=_optional(exit_spec.get("stopLoss")), target=_optional(exit_spec.get("target")),
                   trailing=_optional(exit_spec.get("trailing")),
                   max_days=int(_optional(exit_spec.get("maxDays")) or 0) or None,
-                  on_entry_fail=bool(exit_spec.get("onEntryFail")))
-    if not any([exits.ema_length, exits.stop_loss, exits.target, exits.trailing, exits.max_days, exits.on_entry_fail]):
+                  on_entry_fail=bool(exit_spec.get("onEntryFail")), psar=bool(exit_spec.get("psar")),
+                  psar_step=_num(exit_spec.get("psarStep"), 0.02), psar_max=_num(exit_spec.get("psarMax"), 0.2))
+    if exits.psar and not (0 < exits.psar_step <= exits.psar_max <= 1):
+        raise ValueError("Parabolic SAR: the step must be above 0 and not more than the maximum (at most 1)")
+    if not any([exits.ema_length, exits.stop_loss, exits.target, exits.trailing, exits.max_days, exits.on_entry_fail, exits.psar]):
         raise ValueError("Choose at least one exit")
     start = date.fromisoformat(str(payload.get("start") or "2022-01-01"))
     end = date.fromisoformat(str(payload.get("end") or date.today().isoformat()))
@@ -193,7 +246,16 @@ def prepare(name: str, settings: Settings, bench) -> list[Row]:
         if f"ema{n}" not in rows[0]:
             for row, value in zip(rows, ema(closes, n)):
                 row[f"ema{n}"] = value
+    if settings.exits.psar:
+        add_psar(rows, settings.exits)
     return rows
+
+
+def add_psar(rows: list[Row], x: Exits) -> None:
+    sar = parabolic_sar([r["high"] for r in rows], [r["low"] for r in rows], [r["close"] for r in rows],
+                        x.psar_step, x.psar_step, x.psar_max)
+    for row, (dot, below, stop_hit) in zip(rows, sar):
+        row["psar"], row["psar_below"], row["psar_stop"] = dot, below, stop_hit
 
 
 # ===================================================================== engine
@@ -230,11 +292,13 @@ def run(rows: Sequence[Row], settings: Settings) -> tuple[list[Trade], list[floa
             price, reason = None, ""
             stop = pos.entry_price * (1 - x.stop_loss / 100) if x.stop_loss else None
             trail = pos.peak * (1 - x.trailing / 100) if x.trailing else None
-            floor = max([v for v in (stop, trail) if v is not None], default=None)
+            sar = r.get("psar_stop") if x.psar else None     # set only on the day the price falls through the dots
+            floor = max([v for v in (stop, trail, sar) if v is not None], default=None)
             target = pos.entry_price * (1 + x.target / 100) if x.target else None
             if floor is not None and r["low"] <= floor:
                 price = min(floor, r["open"])
-                reason = "stop-loss" if stop is not None and floor == stop else "trailing stop"
+                reason = ("stop-loss" if stop is not None and floor == stop
+                          else "Parabolic SAR" if sar is not None and floor == sar else "trailing stop")
             elif target is not None and r["high"] >= target:
                 price, reason = max(target, r["open"]), "target"
             elif x.ema_length and r[f"ema{x.ema_length}"] is not None and \
@@ -345,6 +409,11 @@ def detail(rows: Sequence[Row], settings: Settings, trades: list[Trade], curve: 
             checklist.append({"label": f"Exit level (EMA {x.ema_length}{f' − {x.ema_buffer:g}%' if x.ema_buffer else ''})",
                               "pass": rows[k]["close"] >= level, "value": f"{level:,.2f} ({(rows[k]['close'] / level - 1) * 100:+.1f}% away)",
                               "exit": True})
+    if x.psar and rows[k].get("psar") is not None:
+        dot, below = rows[k]["psar"], rows[k]["psar_below"]
+        checklist.append({"label": f"Parabolic SAR stop ({x.psar_step:g} / {x.psar_max:g})", "pass": bool(below),
+                          "value": f"{dot:,.2f} ({(rows[k]['close'] / dot - 1) * 100:+.1f}% away)" if below
+                          else f"{dot:,.2f}, dots above the price (no stop until they flip below)", "exit": True})
     trade_rows = []
     for t in trades:
         out = rows[t.exit] if t.exit is not None else rows[k]

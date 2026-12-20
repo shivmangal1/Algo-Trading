@@ -1486,15 +1486,16 @@ function LaunchWindow({ id, record, broker, onBroker, onClose }: {
 }
 
 /** Strategy families: one categorical hue each (validated palette slots 1, 2, 7, 3), always shown with their name. */
-type Family = "options" | "futures" | "intraday" | "stocks";
+type Family = "options" | "futures" | "intraday" | "swing" | "stocks";
 const FAMILIES: Record<Family, { label: string; filter: string }> = {
   options: { label: "NIFTY options", filter: "Options" },
   futures: { label: "Futures", filter: "Futures" },
   intraday: { label: "Intraday", filter: "Intraday" },
-  stocks: { label: "Stocks", filter: "Stocks" },
+  swing: { label: "Swing", filter: "Swing" },          // held for days to weeks (ALPHA + EMA 50)
+  stocks: { label: "Stocks", filter: "Stocks" },        // filter is hidden while no bot uses it
 };
 const FAMILY: Record<BotId, Family> = {
-  trishul: "futures", "future-rollover": "futures", "alpha-green": "stocks",
+  trishul: "futures", "future-rollover": "futures", "alpha-green": "swing",
   "nifty-intraday": "intraday", "gann-buying": "intraday",
   "blaze-butterfly": "options", om: "options", "delta-calendar": "options", "straddle-trend": "options",
   "straddle-trend-live": "options", "weekly-earning": "options", "weekly-earning-live": "options",

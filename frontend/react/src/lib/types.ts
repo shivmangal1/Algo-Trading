@@ -214,6 +214,10 @@ export interface Books {
   liveUnrealizedPnl?: number;
   paperRealizedPnl?: number;
   paperUnrealizedPnl?: number;
+  /** Kotak's share of the live totals (Kotak rows are shown on their own page). */
+  kotakRealizedPnl?: number;
+  kotakUnrealizedPnl?: number;
+  kotakConnected?: boolean;
   error?: string;
 }
 

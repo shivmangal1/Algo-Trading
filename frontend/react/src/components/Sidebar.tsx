@@ -1,18 +1,20 @@
 import type { Route } from "../App";
-import { bookModeRows } from "../lib/books";
+import { bookModeRows, venueRows } from "../lib/books";
 import { useStore } from "../state/store";
-import { IconBolt, IconBook, IconChevronLeft, IconGrid, IconHeart, IconHistory, IconLayers, IconPulse, IconSearch, IconTerminal, IconTrend } from "./icons";
+import { IconBolt, IconBook, IconChevronLeft, IconGrid, IconHeart, IconHistory, IconLayers, IconPulse, IconSearch, IconTerminal, IconTrend, KotakLogo } from "./icons";
 
 export function Sidebar({ route, collapsed, onToggle }: { route: Route; collapsed: boolean; onToggle: () => void }) {
   const { data, books } = useStore();
   const active = Object.values(data?.strategies || {}).filter(run => run?.active).length;
-  const openPositions = [...bookModeRows(books.positions, "live"), ...bookModeRows(books.positions, "paper")]
-    .filter(row => Number(row.quantity) !== 0).length;
+  const open = (rows: typeof books.positions) => rows.filter(row => Number(row.quantity) !== 0).length;
+  const openPositions = open(venueRows([...bookModeRows(books.positions, "live"), ...bookModeRows(books.positions, "paper")], "main"));
+  const openKotak = open(venueRows(books.positions, "kotak"));
   const items: { route: Route; label: string; icon: React.ReactNode; count?: number }[] = [
     { route: "overview", label: "Dashboard", icon: <IconGrid /> },
     { route: "strategies", label: "Strategies", icon: <IconBolt />, count: active || undefined },
     { route: "console", label: "Live console", icon: <IconTerminal /> },
     { route: "books", label: "Trading books", icon: <IconBook />, count: openPositions || undefined },
+    { route: "kotak", label: "Kotak Neo", icon: <KotakLogo />, count: openKotak || undefined },
     { route: "icici", label: "ICICI F&O", icon: <span className="dhan-logo icici-logo nav-logo" aria-hidden="true">i</span> },
     { route: "dhan", label: "Dhan account", icon: <span className="dhan-logo nav-logo" aria-hidden="true">ध</span> },
     { route: "chain", label: "Option chain", icon: <IconLayers /> },

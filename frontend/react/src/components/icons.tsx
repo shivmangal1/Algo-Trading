@@ -48,4 +48,15 @@ export const IconShield = make(<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V
 export const IconPulse = make(<path d="M3 12h4l3-8 4 16 3-8h4" />);
 export const IconLayers = make(<><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 13 9 5 9-5" /></>);
 export const IconDots = make(<><circle cx="12" cy="5" r="1.2" fill="currentColor" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /><circle cx="12" cy="19" r="1.2" fill="currentColor" /></>);
-export const IconCalendar = make(<><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>);
+/** Kotak Neo's mark: navy disc, white "dc" with the red bar between them. */
+export function KotakLogo({ size = 20 }: { size?: number }) {
+  return (
+    <svg className="kotak-logo" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flex: "none" }}>
+      <circle cx="12" cy="12" r="12" fill="#003874" />
+      <path d="M11 7.6A4.4 4.4 0 1 0 11 16.4" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M17.6 8.6A3.9 3.9 0 1 0 17.6 15.4" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M12.3 4.8V19.2" stroke="#e4002b" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  );
+}
+export const IconCalendar =make(<><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>);

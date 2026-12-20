@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyPositionLtps, currentPnlRows, filterAndSort, groupPositions, parseBookTimestamp, positionUnderlying, stabilizeBooks } from "./books";
+import { applyPositionLtps, currentPnlRows, filterAndSort, groupPositions, parseBookTimestamp, positionUnderlying, stabilizeBooks, venueRows } from "./books";
 import { csvLooksLikeEquityScreener, instrumentsToCsv, parseInstrumentCsv, tradeBookCsv } from "./csv";
 import { marketSession, signedMoney } from "./format";
 import {
@@ -16,6 +16,17 @@ describe("position groups", () => {
     expect(of("SENSEX24D1081000PE")).toBe("SENSEX");
     expect(of("M&M24DECFUT")).toBe("M&M");
     expect(of("RELIANCE")).toBe("RELIANCE");
+  });
+
+  it("keeps Kotak rows on the Kotak page and everything else in Trading books", () => {
+    const rows = [
+      { tradingsymbol: "NIFTY24DEC24500CE", source: "Zerodha Live" },
+      { tradingsymbol: "NIFTY24DEC24500PE", source: "Kotak Live" },
+      { tradingsymbol: "NIFTY24DEC24000PE", source: "Paper" },
+      { tradingsymbol: "NIFTY24DEC23500PE", source: "Strategy Pending" },
+    ];
+    expect(venueRows(rows, "kotak").map(row => row.source)).toEqual(["Kotak Live"]);
+    expect(venueRows(rows, "main").map(row => row.source)).toEqual(["Zerodha Live", "Paper", "Strategy Pending"]);
   });
 
   it("totals quantity and P&L per underlying and exchange, sorted by name", () => {

@@ -7,7 +7,7 @@ import {
   DAY_MS, YEAR_MS, analyze, buildLegs, istDateTime, legLabel, niceStep, pnlAt, sdPrice,
   type AnalyzerData, type Leg,
 } from "../lib/analyzer";
-import { analyzableGroups, bookModeRows, groupPositions } from "../lib/books";
+import { analyzableGroups, bookModeRows, groupPositions, venueRows, type BookVenue } from "../lib/books";
 import { pnlTone, signedMoney } from "../lib/format";
 import type { BookRow } from "../lib/types";
 import { useStore } from "../state/store";
@@ -85,9 +85,10 @@ function PayoffTable({ legs, carry, booked, spot, targetAt, expiryAt, range }: {
   );
 }
 
-export function PositionAnalyzer({ groupKey, paper }: { groupKey: string; paper?: { title: string; rows: BookRow[]; data?: AnalyzerData; source?: string } }) {
+export function PositionAnalyzer({ groupKey, paper, venue = "main" }: { groupKey: string; paper?: { title: string; rows: BookRow[]; data?: AnalyzerData; source?: string }; venue?: BookVenue }) {
   const { books, bookMode, brokerId, closeDialog } = useStore();
-  const groups = useMemo(() => analyzableGroups(groupPositions(paper ? paper.rows : bookModeRows(books.positions, bookMode))), [paper, books.positions, bookMode]);
+  const groups = useMemo(() => analyzableGroups(groupPositions(paper ? paper.rows
+    : venueRows(bookModeRows(books.positions, venue === "kotak" ? "live" : bookMode), venue))), [paper, books.positions, bookMode, venue]);
   const [selectedKey, setSelectedKey] = useState(groupKey);
   const group = groups.find(item => item.key === selectedKey) || groups[0];
 

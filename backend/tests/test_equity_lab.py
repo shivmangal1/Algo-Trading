@@ -40,6 +40,40 @@ class ExitTests(unittest.TestCase):
         trades, _ = lab.run(rows, settings(trailing=10))
         self.assertEqual((trades[0].exit, trades[0].exit_price, trades[0].reason), (2, 108.0, "trailing stop"))
 
+    def test_parabolic_sar_matches_the_tradingview_steps(self):
+        # Up from bar 1: dot starts at the first low, then moves AF (0.02, +0.02 per new high) toward the highest high.
+        highs, lows, closes = [10, 11, 12, 13], [9, 10, 11, 12], [9.5, 10.5, 11.5, 12.5]
+        sar = lab.parabolic_sar(highs, lows, closes)
+        self.assertEqual(sar[0], (None, None, None))
+        self.assertAlmostEqual(sar[1][0], 9.0)                            # 9 + 0.02 × (11 − 9) = 9.04, capped at the previous low (9)
+        self.assertAlmostEqual(sar[3][0], 9.0 + 0.04 * (12 - 9.0) + 0.0)  # af 0.04 after the new high 12: 9.12
+        self.assertTrue(all(below for _, below, _ in sar[1:]))
+        self.assertTrue(all(dot < low for (dot, _, _), low in zip(sar[1:], lows[1:])))
+        # A drop through the dots flips them above the price and reports the stop level that was hit.
+        dot, below, hit = lab.parabolic_sar(highs + [12.2], lows + [8.0], closes + [8.5])[4]
+        self.assertFalse(below)
+        self.assertIsNotNone(hit)
+        self.assertGreater(hit, 8.0)
+        self.assertEqual(dot, 13)                                        # new dot = the highest high of the up-run
+
+    def test_parabolic_sar_stop_sells_at_the_dot_or_the_gap_open(self):
+        up = [(100, 100, 99, 100, True), (100.5, 101, 100.5, 101, True), (101.5, 102, 101.5, 102, True), (102.5, 103, 102.5, 103, True)]
+        rows = rows_from(up + [(102, 102.5, 95, 96, True)])
+        lab.add_psar(rows, lab.Exits(psar=True))
+        trades, _ = lab.run(rows, settings(psar=True))
+        self.assertEqual((trades[0].exit, trades[0].reason), (4, "Parabolic SAR"))
+        self.assertEqual(trades[0].exit_price, 99.35)                     # 99.12 + 0.06 × (103 − 99.12)
+        gap = rows_from(up + [(90, 91, 89, 90, True)])
+        lab.add_psar(gap, lab.Exits(psar=True))
+        trades, _ = lab.run(gap, settings(psar=True))
+        self.assertEqual(trades[0].exit_price, 90.0)                      # gapped below the dot: the open
+
+    def test_psar_counts_as_an_exit_and_checks_its_settings(self):
+        parsed = lab.parse({"entry": [{"type": "rsi_above"}], "exit": {"psar": True}})
+        self.assertEqual((parsed.exits.psar, parsed.exits.psar_step, parsed.exits.psar_max), (True, 0.02, 0.2))
+        with self.assertRaises(ValueError):
+            lab.parse({"entry": [{"type": "rsi_above"}], "exit": {"psar": True, "psarStep": 0.3, "psarMax": 0.2}})
+
     def test_ema_exit_with_buffer(self):
         rows = rows_from([(100, 105, 100, 105, True), (100, 100, 99, 99.5, True), (98, 99, 98, 98.5, True)])
         trades, _ = lab.run(rows, settings(ema_length=50, ema_buffer=1))

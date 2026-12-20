@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconChevronLeft, IconHistory, IconPlay } from "../components/icons";
-import { Alert, Field, Spinner } from "../components/ui";
+import { Alert, Field, Segmented, Spinner } from "../components/ui";
 import { api, postJson } from "../lib/api";
 import { marketNumber, pnlTone, signedMoney } from "../lib/format";
 import { rupees, signedPercent } from "../lib/paperbot";
@@ -31,8 +31,14 @@ const CONDITIONS: CondInfo[] = [
 const INFO = Object.fromEntries(CONDITIONS.map(info => [info.type, info])) as Record<CondType, CondInfo>;
 const newCond = (type: CondType): Cond => ({ type, ...Object.fromEntries(INFO[type].params.map(p => [p.key, p.def])) });
 
-interface Exits { emaOn: boolean; emaLength: string; emaBuffer: string; stopLoss: string; target: string; trailing: string; maxDays: string; onEntryFail: boolean }
-const noExits: Exits = { emaOn: false, emaLength: "50", emaBuffer: "0", stopLoss: "", target: "", trailing: "", maxDays: "", onEntryFail: false };
+type StopKind = "percent" | "psar";
+interface Exits {
+  emaOn: boolean; emaLength: string; emaBuffer: string;
+  slOn: boolean; slKind: StopKind; stopLoss: string; psarStep: string; psarMax: string;     // stop-loss: a % below the buy price, or Parabolic SAR
+  target: string; trailing: string; maxDays: string; onEntryFail: boolean;
+}
+const noExits: Exits = { emaOn: false, emaLength: "50", emaBuffer: "0", slOn: false, slKind: "percent", stopLoss: "", psarStep: "0.02", psarMax: "0.2",
+  target: "", trailing: "", maxDays: "", onEntryFail: false };
 
 interface Preset { id: string; name: string; tag: string; text: string; entry: Cond[]; exits: Exits; fresh?: boolean }
 const PRESETS: Preset[] = [
@@ -48,7 +54,7 @@ const PRESETS: Preset[] = [
     entry: [newCond("checklist8")], exits: { ...noExits, emaOn: true, emaLength: "50" } },
   { id: "breakout", name: "52-week breakout", tag: "Momentum", text: "Near the 52-week high on 1.5× volume, above EMA 50. 15% trailing stop, 8% stop-loss.",
     entry: [{ type: "near_high", pct: 3 }, { type: "volume_surge", mult: 1.5 }, { type: "close_above_ema", length: 50 }],
-    exits: { ...noExits, stopLoss: "8", trailing: "15" }, fresh: true },
+    exits: { ...noExits, slOn: true, stopLoss: "8", trailing: "15" }, fresh: true },
 ];
 
 // ---------------------------------------------------------------- API shapes
@@ -83,7 +89,8 @@ const EMA_COLORS = ["#e8a33d", "#8b6cf6", "#14a3b8", "#e0569b"];
 function describeExits(exits: Exits): string {
   const parts: string[] = [];
   if (exits.emaOn) parts.push(`close ${Number(exits.emaBuffer) > 0 ? `${exits.emaBuffer}% ` : ""}below EMA ${exits.emaLength}`);
-  if (optional(exits.stopLoss)) parts.push(`${exits.stopLoss}% stop-loss`);
+  if (exits.slOn && exits.slKind === "psar") parts.push(`the Parabolic SAR stop (${exits.psarStep} / ${exits.psarMax})`);
+  else if (exits.slOn && optional(exits.stopLoss)) parts.push(`${exits.stopLoss}% stop-loss`);
   if (optional(exits.target)) parts.push(`${exits.target}% target`);
   if (optional(exits.trailing)) parts.push(`${exits.trailing}% trailing stop`);
   if (optional(exits.maxDays)) parts.push(`after ${exits.maxDays} days`);
@@ -395,7 +402,9 @@ export function EquityLab() {
 
   const payload = (list: string[], entry: Cond[] = conds, ex: Exits = exits, freshSignal = fresh) => ({
     symbols: list, start, end, entry, freshSignal, capital: Number(capital) || 100000, costs, compound,
-    exit: { emaLength: ex.emaOn ? Number(ex.emaLength) : 0, emaBuffer: Number(ex.emaBuffer) || 0, stopLoss: optional(ex.stopLoss),
+    exit: { emaLength: ex.emaOn ? Number(ex.emaLength) : 0, emaBuffer: Number(ex.emaBuffer) || 0,
+      stopLoss: ex.slOn && ex.slKind === "percent" ? optional(ex.stopLoss) : null,
+      psar: ex.slOn && ex.slKind === "psar", psarStep: Number(ex.psarStep) || 0.02, psarMax: Number(ex.psarMax) || 0.2,
       target: optional(ex.target), trailing: optional(ex.trailing), maxDays: optional(ex.maxDays), onEntryFail: ex.onEntryFail },
   });
 
@@ -480,7 +489,27 @@ export function EquityLab() {
                   <label>EMA<input className="input" type="number" min={2} max={400} disabled={!exits.emaOn} value={exits.emaLength} onChange={e => setExit("emaLength", e.target.value)} /></label>
                   <label>by more than %<input className="input" type="number" min={0} max={20} step={0.5} disabled={!exits.emaOn} value={exits.emaBuffer} onChange={e => setExit("emaBuffer", e.target.value)} /></label>
                 </span>
-                {([["stopLoss", "Stop-loss %", "below the buy price"], ["target", "Target %", "above the buy price"], ["trailing", "Trailing stop %", "below the highest price since buying"], ["maxDays", "Max days held", "trading days"]] as const).map(([key, label, hint]) => (
+                <label className="lab-toggle"><input type="checkbox" checked={exits.slOn} onChange={e => setExit("slOn", e.target.checked)} />Stop-loss</label>
+                {exits.slOn ? (
+                  <div className="lab-sl">
+                    <Segmented<StopKind> label="Stop-loss type" value={exits.slKind} onChange={value => setExit("slKind", value)}
+                      options={[{ value: "percent", label: "Percent" }, { value: "psar", label: "Parabolic SAR" }]} />
+                    {exits.slKind === "percent" ? (
+                      <label className="lab-exit-row">Stop-loss %<small className="muted">below the buy price</small>
+                        <input className="input" type="number" min={0} step={0.5} placeholder="e.g. 8" value={exits.stopLoss} onChange={e => setExit("stopLoss", e.target.value)} />
+                      </label>
+                    ) : (
+                      <>
+                        <span className="lab-params">
+                          <label>Step<input className="input" type="number" min={0.005} max={1} step={0.005} value={exits.psarStep} onChange={e => setExit("psarStep", e.target.value)} /></label>
+                          <label>Max<input className="input" type="number" min={0.01} max={1} step={0.01} value={exits.psarMax} onChange={e => setExit("psarMax", e.target.value)} /></label>
+                        </span>
+                        <small className="muted">Sells when the price falls through the SAR dots (TradingView default 0.02 / 0.2), at the dot or the open if it gaps below.</small>
+                      </>
+                    )}
+                  </div>
+                ) : null}
+                {([["target", "Target %", "above the buy price"], ["trailing", "Trailing stop %", "below the highest price since buying"], ["maxDays", "Max days held", "trading days"]] as const).map(([key, label, hint]) => (
                   <label key={key} className="lab-exit-row">{label}<small className="muted">{hint}</small>
                     <input className="input" type="number" min={0} step={key === "maxDays" ? 1 : 0.5} placeholder="off" value={exits[key]} onChange={e => setExit(key, e.target.value)} />
                   </label>

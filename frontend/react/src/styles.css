@@ -779,6 +779,7 @@ dl.kv dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; }
 .dhan-logo.icici-logo { background: #b5532a; font-family: Georgia, serif; font-style: italic; }
 .dhan-logo.nav-logo { width: 20px; height: 20px; font-size: 12px; }
 .nav a:not(.active) .nav-logo { opacity: 0.85; }
+.nav a.active .kotak-logo { border-radius: 50%; box-shadow: 0 0 0 2px var(--accent-soft), 0 0 0 3px var(--accent); }
 .nav a.active .nav-logo { box-shadow: 0 0 0 2px var(--accent-soft), 0 0 0 3px var(--accent); }
 .dhan-card { display: inline-flex; align-items: stretch; height: 40px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-2); }
 .dhan-card.off .dhan-logo { background: var(--ink-3); }
@@ -975,10 +976,10 @@ table.wl-table .wl-notes { max-width: 200px; overflow: hidden; font-size: 12px; 
 .bc:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--fam) 45%, var(--line)); box-shadow: 0 12px 32px rgba(0, 0, 0, .18); }
 .fam-futures { --fam: #e76624; }
 .fam-intraday { --fam: #9887ef; }
-.fam-stocks { --fam: #00a888; }
+.fam-stocks, .fam-swing { --fam: #00a888; }
 :root[data-theme="light"] .fam-futures { --fam: #f47230; }
 :root[data-theme="light"] .fam-intraday { --fam: #6a4ce2; }
-:root[data-theme="light"] .fam-stocks { --fam: #00b894; }
+:root[data-theme="light"] .fam-stocks, :root[data-theme="light"] .fam-swing { --fam: #00b894; }
 .bc-capital { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
 .bc-capital small { color: var(--ink-3); font-size: 12px; }
 .bc-capital b { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
@@ -1279,6 +1280,8 @@ table.wl-table .wl-notes { max-width: 200px; overflow: hidden; font-size: 12px; 
 .lab-add { max-width: 420px; }
 .lab-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; cursor: pointer; }
 .lab-exits { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.lab-sl { display: flex; flex-direction: column; gap: 8px; margin: -2px 0 2px 24px; padding-left: 12px; border-left: 2px solid var(--line); }
+.lab-sl small { font-size: 12px; line-height: 1.4; }
 .lab-exit-row { display: grid; grid-template-columns: 1fr 110px; grid-template-rows: auto auto; column-gap: 12px; align-items: center; color: var(--ink); font-size: 13px; font-weight: 600; }
 .lab-exit-row small { grid-row: 2; font-weight: 400; }
 .lab-exit-row .input { grid-row: 1 / span 2; grid-column: 2; height: 32px; }

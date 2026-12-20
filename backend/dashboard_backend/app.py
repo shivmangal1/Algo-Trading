@@ -1909,7 +1909,7 @@ def _execution_credentials_from_payload(
     credentials = {
         "consumerKey": str(payload.get("consumerKey") or "").strip(),
         "ucc": str(payload.get("ucc") or "").strip().upper(),
-        "mobileNumber": str(payload.get("mobileNumber") or "").strip(),
+        "mobileNumber": _kotak_mobile(str(payload.get("mobileNumber") or "")),
         "mpin": str(payload.get("mpin") or "").strip(),
         "totpSecret": str(payload.get("totpSecret") or "").strip().replace(" ", ""),
         "baseUrl": str(payload.get("baseUrl") or "https://mis.kotaksecurities.com").strip(),
@@ -1923,6 +1923,18 @@ def _execution_credentials_from_payload(
     except (ValueError, RuntimeError, requests.RequestException) as exc:
         return {}, f"Kotak authentication failed: {exc}"
     return credentials, None
+
+
+def _kotak_mobile(value: str) -> str:
+    """Kotak's login wants the number with the country code: 9876543210 / 91 9876543210 / +91-98765 43210 -> +919876543210."""
+    digits = "".join(ch for ch in str(value or "") if ch.isdigit())
+    if len(digits) == 10:
+        return f"+91{digits}"
+    if len(digits) == 12 and digits.startswith("91"):
+        return f"+{digits}"
+    if len(digits) == 11 and digits.startswith("0"):
+        return f"+91{digits[1:]}"
+    return str(value or "").strip()
 
 
 def _totp_now(secret: str, period: int = 30, digits: int = 6) -> str:
@@ -1953,7 +1965,7 @@ def _initialize_kotak_session(credentials: dict[str, str]) -> dict[str, str]:
         f"{base_url}/login/1.0/tradeApiLogin",
         headers=common_headers,
         json={
-            "mobileNumber": credentials["mobileNumber"],
+            "mobileNumber": _kotak_mobile(credentials["mobileNumber"]),   # also fixes profiles saved without +91
             "ucc": credentials["ucc"],
             "totp": _totp_now(credentials["totpSecret"]),
         },
@@ -2653,6 +2665,9 @@ def books():
                     "liveUnrealizedPnl": round(kotak_unrealized_pnl + tracked_unrealized_pnl, 2),
                     "paperRealizedPnl": paper_realized_pnl,
                     "paperUnrealizedPnl": paper_unrealized_pnl,
+                    "kotakRealizedPnl": kotak_realized_pnl,
+                    "kotakUnrealizedPnl": kotak_unrealized_pnl,
+                    "kotakConnected": kotak_books_ok,
                     "broker": None,
                     "error": "Initialize a broker first",
                 }
@@ -2701,6 +2716,9 @@ def books():
                     "liveUnrealizedPnl": round(kotak_unrealized_pnl + tracked_unrealized_pnl + live_unrealized_pnl, 2),
                     "paperRealizedPnl": paper_realized_pnl,
                     "paperUnrealizedPnl": paper_unrealized_pnl,
+                    "kotakRealizedPnl": kotak_realized_pnl,
+                    "kotakUnrealizedPnl": kotak_unrealized_pnl,
+                    "kotakConnected": kotak_books_ok,
                     "broker": broker.public(),
                 }
             )
@@ -2722,6 +2740,9 @@ def books():
                     "liveUnrealizedPnl": round(kotak_unrealized_pnl + tracked_unrealized_pnl, 2),
                     "paperRealizedPnl": paper_realized_pnl,
                     "paperUnrealizedPnl": paper_unrealized_pnl,
+                    "kotakRealizedPnl": kotak_realized_pnl,
+                    "kotakUnrealizedPnl": kotak_unrealized_pnl,
+                    "kotakConnected": kotak_books_ok,
                     "broker": broker.public() if broker else None,
                     "error": str(exc),
                 }
@@ -3213,7 +3234,7 @@ def _execution_environment(broker: str) -> dict[str, str]:
     return {
         "KOTAK_CONSUMER_KEY": values.get("consumerKey", ""),
         "KOTAK_UCC": values.get("ucc", ""),
-        "KOTAK_MOBILE_NUMBER": values.get("mobileNumber", ""),
+        "KOTAK_MOBILE_NUMBER": _kotak_mobile(values.get("mobileNumber", "")),
         "KOTAK_MPIN": values.get("mpin", ""),
         "KOTAK_TOTP_SECRET": values.get("totpSecret", ""),
         "KOTAK_FINAL_TOKEN": values.get("finalToken", ""),

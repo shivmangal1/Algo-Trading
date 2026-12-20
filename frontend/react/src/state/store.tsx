@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
-import { applyPositionLtps, EMPTY_BOOKS, stabilizeBooks, type BookTab } from "../lib/books";
+import { applyPositionLtps, EMPTY_BOOKS, stabilizeBooks, type BookTab, type BookVenue } from "../lib/books";
 import type { AnalyzerData } from "../lib/analyzer";
 import { strategySlots } from "../lib/env";
 import { liveOrderMessages } from "../lib/strategy";
@@ -34,7 +34,7 @@ export type DialogState =
   | { kind: "bookDetails"; tab: "positions" | "orders"; key: string }
   | { kind: "stoploss"; row: BookRow }
   // paper: other legs than the broker book (a paper bot, ICICI); data: their prices, so nothing is fetched from Zerodha
-  | { kind: "analyzer"; groupKey: string; paper?: { title: string; rows: BookRow[]; data?: AnalyzerData; source?: string } }
+  | { kind: "analyzer"; groupKey: string; venue?: BookVenue; paper?: { title: string; rows: BookRow[]; data?: AnalyzerData; source?: string } }
   | null;
 
 interface Store {

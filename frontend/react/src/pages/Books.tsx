@@ -4,7 +4,7 @@ import { Segmented, Spinner } from "../components/ui";
 import { api, downloadBlob, postJson } from "../lib/api";
 import {
   analyzableGroups, BOOK_COLUMNS, TIME_COLUMNS, bookDateParts, bookModeRows, currentPnlRows, filterAndSort, groupPositions, orderRowKey, positionRowKey,
-  rowMode, stopOf, type BookSort, type BookTab,
+  rowMode, stopOf, venueRows, type BookSort, type BookTab, type BookVenue,
 } from "../lib/books";
 import { tradeBookCsv } from "../lib/csv";
 import { dashboardUser } from "../lib/env";
@@ -80,8 +80,10 @@ function TradeCsv() {
   );
 }
 
-export function BooksPage() {
-  const { books, booksLoaded, booksError, bookMode, setBookMode, bookTab, setBookTab, loadBooks, openDialog, confirm, toast } = useStore();
+export function BooksPage({ venue = "main" }: { venue?: BookVenue }) {
+  const { books, booksLoaded, booksError, bookMode: storeMode, setBookMode, bookTab, setBookTab, loadBooks, openDialog, confirm, toast } = useStore();
+  const kotak = venue === "kotak";
+  const bookMode: Mode = kotak ? "live" : storeMode;     // Kotak has no paper book
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<BookSort | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -98,7 +100,7 @@ export function BooksPage() {
   const isPositions = bookTab === "positions";
   const hasDetails = isPositions || bookTab === "orders";
   const columns = BOOK_COLUMNS[bookTab];
-  const allRows = useMemo(() => bookModeRows(isPnl ? currentPnlRows(books) : books[bookTab as "positions" | "orders" | "trades"], bookMode), [books, bookTab, bookMode, isPnl]);
+  const allRows = useMemo(() => venueRows(bookModeRows(isPnl ? currentPnlRows(books) : books[bookTab as "positions" | "orders" | "trades"], bookMode), venue), [books, bookTab, bookMode, isPnl, venue]);
   const rows = useMemo(() => filterAndSort(allRows, query, sort, bookTab), [allRows, query, sort, bookTab]);
   const modeLabel = bookMode === "paper" ? "Paper" : "Live";
   const filtered = Boolean(query.trim());
@@ -268,15 +270,23 @@ export function BooksPage() {
   const pnlTotals = useMemo(() => {
     const totals = rows.reduce<{ realized: number; unrealized: number }>((sum, row) => ({ realized: sum.realized + Number(row.realized || 0), unrealized: sum.unrealized + Number(row.unrealized || 0) }), { realized: 0, unrealized: 0 });
     if (!filtered) {
-      totals.realized = Number((bookMode === "paper" ? books.paperRealizedPnl : books.liveRealizedPnl) || 0);
-      totals.unrealized = Number((bookMode === "paper" ? books.paperUnrealizedPnl : books.liveUnrealizedPnl) || 0);
+      // Live totals include Kotak: Kotak's page shows its share, Trading books the rest.
+      const kotakRealized = Number(books.kotakRealizedPnl || 0), kotakUnrealized = Number(books.kotakUnrealizedPnl || 0);
+      if (kotak) {
+        totals.realized = kotakRealized;
+        totals.unrealized = kotakUnrealized;
+      } else {
+        totals.realized = Number((bookMode === "paper" ? books.paperRealizedPnl : books.liveRealizedPnl) || 0) - (bookMode === "paper" ? 0 : kotakRealized);
+        totals.unrealized = Number((bookMode === "paper" ? books.paperUnrealizedPnl : books.liveUnrealizedPnl) || 0) - (bookMode === "paper" ? 0 : kotakUnrealized);
+      }
     }
     return { ...totals, total: totals.realized + totals.unrealized };
-  }, [rows, filtered, bookMode, books]);
+  }, [rows, filtered, bookMode, books, kotak]);
 
   const positionsTotal = rows.reduce((sum, row) => sum + Number(row.pnl || 0), 0);
-  const positionCount = bookModeRows(books.positions, bookMode).length;
-  const emptyText = !booksLoaded ? booksError || "Connect a broker to view your books."
+  const positionCount = venueRows(bookModeRows(books.positions, bookMode), venue).length;
+  const emptyText = kotak && booksLoaded && !books.kotakConnected ? "Kotak Neo is not connected. Use the Kotak Neo menu in the top bar to connect or initialize it."
+    : !booksLoaded ? booksError || "Connect a broker to view your books."
     : filtered ? "No instruments match your filters."
     : `No ${modeLabel.toLowerCase()} ${isPnl ? "P&L activity today" : bookTab} available.`;
 
@@ -284,9 +294,11 @@ export function BooksPage() {
     <>
       <div className="page-head">
         <div>
-          <p className="eyebrow">Account activity</p>
-          <h1>Trading books</h1>
-          <p>{booksError || (booksLoaded ? `${modeLabel} account · ${isPnl ? "Today's P&L" : "Positions, orders and fills"}` : "Connect a broker to load account activity")}</p>
+          <p className="eyebrow">{kotak ? "Kotak Neo · live account" : "Account activity · Zerodha and paper"}</p>
+          <h1>{kotak ? "Kotak Neo" : "Trading books"}</h1>
+          <p>{kotak
+            ? (booksLoaded && !books.kotakConnected ? "Kotak Neo is not connected." : "Positions, orders and fills at Kotak Neo only. Exit and Cancel send real orders to Kotak.")
+            : booksError || (booksLoaded ? `${modeLabel} account · ${isPnl ? "Today's P&L" : "Positions, orders and fills"} · Kotak Neo has its own page` : "Connect a broker to load account activity")}</p>
         </div>
         <div className="actions">
           <button type="button" className="btn primary" onClick={() => openDialog({ kind: "manualOrder", row: null })}><IconPlus size={16} />Manual order</button>
@@ -296,8 +308,8 @@ export function BooksPage() {
       <section className="card" aria-label="Books">
         <div className="toolbar">
           <div className="left">
-            <Segmented<Mode> label="Book mode" className="mode" value={bookMode} onChange={setBookMode}
-              options={[{ value: "live", label: "Live" }, { value: "paper", label: "Paper" }]} />
+            {kotak ? null : <Segmented<Mode> label="Book mode" className="mode" value={bookMode} onChange={setBookMode}
+              options={[{ value: "live", label: "Live" }, { value: "paper", label: "Paper" }]} />}
             <div className="search">
               <IconSearch size={15} />
               <input className="input" type="search" placeholder="Search instrument or exchange" aria-label="Search books" value={query} onChange={event => setQuery(event.target.value)} />
@@ -319,7 +331,7 @@ export function BooksPage() {
                 {collapsed.size ? "Expand all" : "Collapse all"}
               </button>
             )}
-            <TradeCsv />
+            {kotak ? null : <TradeCsv />}
             <button type="button" className="btn sm ghost icon" onClick={refresh} disabled={refreshing} aria-label="Refresh books" title="Refresh books">
               {refreshing ? <Spinner /> : <IconRefresh size={16} />}
             </button>
@@ -396,7 +408,7 @@ export function BooksPage() {
                       </button>
                       {analyzable.has(group.key) ? (
                         <button type="button" className="btn sm ghost pa-analyze" title={`Payoff, breakevens and Greeks for ${group.name}`}
-                          onClick={() => openDialog({ kind: "analyzer", groupKey: group.key })}>
+                          onClick={() => openDialog({ kind: "analyzer", groupKey: group.key, venue })}>
                           <IconPulse size={14} />Analyze
                         </button>
                       ) : null}

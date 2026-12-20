@@ -53,6 +53,11 @@ export function stabilizeBooks(data: Books): Books {
 }
 
 export const isPaperRow = (row: BookRow) => row.source === "Paper";
+/** Kotak Neo rows live on the Kotak page; Trading books shows Zerodha, paper and tracked strategy rows. */
+export type BookVenue = "main" | "kotak";
+export const isKotakRow = (row: BookRow) => row.source === "Kotak Live";
+export const venueRows = (rows: BookRow[] | undefined, venue: BookVenue) =>
+  (rows || []).filter(row => (venue === "kotak" ? isKotakRow(row) : !isKotakRow(row)));
 export const rowMode = (row: BookRow): Mode => (isPaperRow(row) ? "paper" : "live");
 export const bookModeRows = (rows: BookRow[] | undefined, mode: Mode) =>
   (rows || []).filter(row => (mode === "paper" ? isPaperRow(row) : !isPaperRow(row)));
