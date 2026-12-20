@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { applyPositionLtps, EMPTY_BOOKS, stabilizeBooks, type BookTab } from "../lib/books";
+import type { AnalyzerData } from "../lib/analyzer";
 import { strategySlots } from "../lib/env";
 import { liveOrderMessages } from "../lib/strategy";
 import type { BookRow, Books, BrokerKind, DashboardData, MarketFeed, Mode, Scope } from "../lib/types";
@@ -29,9 +30,11 @@ export type DialogState =
   | { kind: "strategy"; key: string; scope: Scope }
   | { kind: "broker"; broker: BrokerKind }
   | { kind: "dhanDetails"; brokerId: number }
+  | { kind: "iciciDetails"; brokerId: number }
   | { kind: "bookDetails"; tab: "positions" | "orders"; key: string }
   | { kind: "stoploss"; row: BookRow }
-  | { kind: "analyzer"; groupKey: string; paper?: { title: string; rows: BookRow[] } }   // paper: a paper bot's legs instead of the broker book
+  // paper: other legs than the broker book (a paper bot, ICICI); data: their prices, so nothing is fetched from Zerodha
+  | { kind: "analyzer"; groupKey: string; paper?: { title: string; rows: BookRow[]; data?: AnalyzerData; source?: string } }
   | null;
 
 interface Store {

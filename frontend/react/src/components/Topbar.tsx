@@ -216,6 +216,35 @@ function DhanCard() {
   );
 }
 
+/** ICICI Direct card: free funds and connection state; a click opens the details drawer (login, holdings, positions). */
+function IciciCard() {
+  const { data, openDialog } = useStore();
+  const account = (data?.brokers || []).find(item => item.broker === "icici");
+  if (!account) {
+    return (
+      <button type="button" className="broker-pill" onClick={() => openDialog({ kind: "broker", broker: "icici" })} title="Connect your ICICI Direct account">
+        <span className="dhan-logo small icici-logo" aria-hidden="true">i</span>
+        <span className="name">Connect ICICI</span>
+      </button>
+    );
+  }
+  const connected = Boolean(account.initialized);
+  const free = account.health?.funds?.free;
+  const status = connected ? "Connected" : account.health?.error === "Disconnected" ? "Disconnected" : "Login needed";
+  return (
+    <div className={`dhan-card${connected ? "" : " off"}`}>
+      <button type="button" className="dhan-main" style={{ borderRadius: "var(--radius-sm)" }} onClick={() => openDialog({ kind: "iciciDetails", brokerId: account.id })} title={`${account.name}: broker details`}>
+        <span className="dhan-logo icici-logo" aria-hidden="true">i</span>
+        <span className="dhan-text">
+          <strong>F&amp;O margin</strong>
+          <small className={connected ? "positive" : "negative"}>{status}{connected ? <IconLink size={12} /> : null}</small>
+        </span>
+        <span className="dhan-amount">{connected && free != null ? money(free).replace(/\.00$/, "") : "—"}</span>
+      </button>
+    </div>
+  );
+}
+
 export function Topbar() {
   const { confirm, toast, loadDashboard, openDialog } = useStore();
   const now = useClock();
@@ -249,6 +278,7 @@ export function Topbar() {
       </div>
       <div className="spacer" />
       <DhanCard />
+      <IciciCard />
       <DataBrokerMenu />
       <OrderBrokerMenu />
       <button type="button" className="btn primary" onClick={() => openDialog({ kind: "manualOrder", row: null })} title="Place a manual order">

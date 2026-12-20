@@ -196,6 +196,60 @@ class AccountIsolationTests(unittest.TestCase):
             second = self.secondary.ManualTicket.query.first().order_id
         self.assertNotEqual(first, second)
 
+    # ---- ICICI Direct profile (Breeze calls mocked, no network). Here because the app module can be loaded once per process.
+    ICICI_FUNDS = {"free": 75000.0, "bankBalance": 100000.0, "allocatedEquity": 0.0, "allocatedFno": 0.0,
+                   "blockedEquity": 5000.0, "blockedFno": 20000.0, "blockedBalance": 0.0, "unallocated": 0.0}
+    ICICI_DETAILS = {"sessionToken": "TOKEN", "userId": "379XTZ300", "userName": "TEST USER", "lastLogin": "", "segments": ["Equity"]}
+
+    def add_icici(self, **extra):
+        with self.primary.broker_health_lock:      # health is cached per broker id, which every test reuses
+            self.primary.broker_health.clear()
+        return self.admin.post("/api/brokers", json={"broker": "icici", "name": "ICICI", "apiKey": "KEY", "secretKey": "SECRET", **extra})
+
+    def test_icici_save_without_session_then_paste_the_session(self):
+        icici = self.primary.icici
+        response = self.add_icici()
+        self.assertEqual(response.status_code, 201, response.data)
+        broker = response.json["broker"]
+        self.assertFalse(broker["initialized"])
+        details = self.admin.get(f"/api/brokers/{broker['id']}/icici").json
+        self.assertFalse(details["connected"])
+        self.assertEqual(details["error"], "Log in at ICICI Direct")
+        self.assertTrue(details["redirectUrl"].endswith("/broker/icici/callback"))
+        with patch.object(icici, "customer_details", return_value=self.ICICI_DETAILS) as login, \
+                patch.object(icici, "funds", return_value=self.ICICI_FUNDS):
+            reply = self.admin.post(f"/api/brokers/{broker['id']}/icici/session",
+                                    json={"apiSession": "https://127.0.0.1/?apisession=45053422"})
+            self.assertEqual(reply.status_code, 200, reply.data)
+            login.assert_called_once_with("KEY", "45053422")
+            self.assertTrue(reply.json["connected"])
+            self.assertEqual(reply.json["funds"]["free"], 75000.0)
+            self.assertEqual(reply.json["userId"], "379XTZ300")
+        reply = self.admin.post(f"/api/brokers/{broker['id']}/icici/disconnect").json
+        self.assertFalse(reply["connected"])
+        self.assertEqual(reply["error"], "Disconnected")
+        self.assertEqual(self.admin2.get(f"/api/brokers/{broker['id']}/icici").status_code, 404)
+
+    def test_icici_login_redirect_and_callback(self):
+        icici = self.primary.icici
+        broker_id = self.add_icici().json["broker"]["id"]
+        response = self.admin.get(f"/brokers/{broker_id}/icici/login")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "https://api.icicidirect.com/apiuser/login?api_key=KEY")
+        with patch.object(icici, "customer_details", return_value=self.ICICI_DETAILS), \
+                patch.object(icici, "funds", return_value=self.ICICI_FUNDS):
+            response = self.admin.get("/broker/icici/callback?apisession=45053422")
+            self.assertEqual(response.status_code, 302)
+            self.assertIn("broker_ready=1", response.headers["Location"])
+            self.assertTrue(self.admin.get(f"/api/brokers/{broker_id}/icici").json["connected"])
+
+    def test_icici_bad_session_is_reported(self):
+        icici = self.primary.icici
+        with patch.object(icici, "customer_details", side_effect=icici.IciciError("Invalid session")):
+            response = self.add_icici(apiSession="nope")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("ICICI login failed: Invalid session", response.json["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,7 @@ import { Topbar } from "./components/Topbar";
 import { BookDetails } from "./dialogs/BookDetails";
 import { BrokerDialog } from "./dialogs/BrokerDialog";
 import { DhanDetails } from "./dialogs/DhanDetails";
+import { IciciDetails } from "./dialogs/IciciDetails";
 import { ManualOrder } from "./dialogs/ManualOrder";
 import { PositionAnalyzer } from "./dialogs/PositionAnalyzer";
 import { StoplossDialog } from "./dialogs/StoplossDialog";
@@ -13,6 +14,8 @@ import { AdvisoryPage } from "./pages/Advisory";
 import { BacktestPage } from "./pages/Backtest";
 import { BooksPage } from "./pages/Books";
 import { ConsolePage } from "./pages/Console";
+import { DhanAccountPage } from "./pages/DhanAccount";
+import { IciciFnoPage } from "./pages/IciciFno";
 import { OptionChainPage } from "./pages/OptionChain";
 import { OverviewPage } from "./pages/Overview";
 import { PaperBotPage } from "./pages/PaperBot";
@@ -22,8 +25,8 @@ import { WatchlistPage } from "./pages/Watchlist";
 import { useWatchlist } from "./lib/watchlist";
 import { useStore } from "./state/store";
 
-export type Route = "overview" | "strategies" | "console" | "books" | "chain" | "scanner" | "advisory" | "backtest" | "paperbot" | "watchlist";
-const ROUTES: Route[] = ["overview", "strategies", "console", "books", "chain", "scanner", "advisory", "backtest", "paperbot", "watchlist"];
+export type Route = "overview" | "strategies" | "console" | "books" | "icici" | "dhan" | "chain" | "scanner" | "advisory" | "backtest" | "paperbot" | "watchlist";
+const ROUTES: Route[] = ["overview", "strategies", "console", "books", "icici", "dhan", "chain", "scanner", "advisory", "backtest", "paperbot", "watchlist"];
 
 function currentRoute(): Route {
   const name = location.hash.replace(/^#\/?/, "").split("/")[0] as Route;  // "#/paperbot/<bot>" -> paperbot
@@ -50,7 +53,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const titles: Record<Route, string> = { overview: "Dashboard", strategies: "Strategies", console: "Live console", books: "Trading books", chain: "Option chain", scanner: "Scanner", advisory: "Advisory", backtest: "Backtest", paperbot: "Paper bots", watchlist: "Watchlist" };
+    const titles: Record<Route, string> = { overview: "Dashboard", strategies: "Strategies", console: "Live console", books: "Trading books", icici: "ICICI F&O", dhan: "Dhan account", chain: "Option chain", scanner: "Scanner", advisory: "Advisory", backtest: "Backtest", paperbot: "Paper bots", watchlist: "Watchlist" };
     document.title = `${titles[route]} · AlphaX`;
   }, [route]);
 
@@ -72,6 +75,8 @@ export function App() {
           {route === "strategies" && <StrategiesPage />}
           {route === "console" && <ConsolePage />}
           {route === "books" && <BooksPage />}
+          {route === "icici" && <IciciFnoPage />}
+          {route === "dhan" && <DhanAccountPage />}
           {route === "chain" && <OptionChainPage />}
           {route === "scanner" && <ScannerPage />}
           {route === "advisory" && <AdvisoryPage />}
@@ -87,6 +92,7 @@ export function App() {
       {dialog?.kind === "stoploss" && <StoplossDialog row={dialog.row} />}
       {dialog?.kind === "analyzer" && <PositionAnalyzer groupKey={dialog.groupKey} paper={dialog.paper} />}
       {dialog?.kind === "dhanDetails" && <DhanDetails brokerId={dialog.brokerId} />}
+      {dialog?.kind === "iciciDetails" && <IciciDetails brokerId={dialog.brokerId} />}
     </div>
   );
 }

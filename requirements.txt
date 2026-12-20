@@ -10,4 +10,7 @@ websockets==15.0.1
 pandas==3.1.2
 numpy==2.5.5
 scikit-learn==1.10.0
+# Backtest charts and risk stats (backend/strategies/alpha/tearsheet.py)
+matplotlib==3.11.2
+pyfolio-reloaded==0.10.3
 gunicorn==23.0.0

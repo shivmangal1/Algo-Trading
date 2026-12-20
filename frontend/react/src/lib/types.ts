@@ -2,7 +2,7 @@
 
 export type Scope = "FNO" | "EQUITY";
 export type Mode = "live" | "paper";
-export type BrokerKind = "zerodha" | "kotak" | "dhan";
+export type BrokerKind = "zerodha" | "kotak" | "dhan" | "icici";
 
 /** Dhan account balances (₹), from Dhan's fund-limit API. */
 export interface DhanFunds {
@@ -18,10 +18,44 @@ export interface DhanAccount {
   expiryTime?: string | null;
   expiresInSeconds?: number | null;
   autoLogin: boolean;
+  badTotpSecret?: boolean;
+  apiKeySaved?: boolean;
+  loginUrl?: string;
+  redirectUrl?: string;
   connected: boolean;
   funds?: DhanFunds | null;
   error?: string | null;
   checkedAt?: string | null;
+  message?: string;
+}
+
+/** ICICI Direct funds (₹), from Breeze's funds + margin APIs. `free` = F&O limit minus what open trades block. */
+export interface IciciFunds {
+  free: number; fnoLimit: number; fnoBlocked: number; positionMargin: number; bankBalance: number; allocatedEquity: number; allocatedFno: number;
+  blockedEquity: number; blockedFno: number; blockedBalance: number; unallocated: number;
+}
+
+export interface IciciHolding { symbol: string; isin: string; quantity: number; available: number; blocked: number }
+export interface IciciPosition {
+  symbol: string; segment: string; product: string; expiry: string; strike: number; right: string;
+  action: string; quantity: number; averagePrice: number; ltp: number; pnl: number;
+}
+
+export interface IciciAccount {
+  broker: Broker;
+  userId?: string | null;
+  userName?: string | null;
+  segments: string[];
+  loggedInAt?: string | null;
+  connected: boolean;
+  funds?: IciciFunds | null;
+  error?: string | null;
+  checkedAt?: string | null;
+  loginUrl: string;
+  redirectUrl: string;
+  holdings?: IciciHolding[] | null;
+  positions?: IciciPosition[] | null;
+  holdingsError?: string;
   message?: string;
 }
 
@@ -39,7 +73,7 @@ export interface Broker {
   name: string;
   broker: BrokerKind;
   initialized: boolean;
-  health?: { valid?: boolean; error?: string | null; funds?: DhanFunds | null; expiryTime?: string | null; userName?: string | null };
+  health?: { valid?: boolean; error?: string | null; funds?: Partial<DhanFunds & IciciFunds> | null; expiryTime?: string | null; userName?: string | null };
 }
 
 export interface StrategyInstrument {

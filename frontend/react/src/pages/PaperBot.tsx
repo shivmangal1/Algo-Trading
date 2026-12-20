@@ -1388,6 +1388,7 @@ const DEPLOY = {
   dhan: { name: "Dhan", mark: "ध" },
   zerodha: { name: "Zerodha", mark: "Z" },
   kotak: { name: "Kotak", mark: "K" },
+  icici: { name: "ICICI", mark: "i" },
 } as const;
 type DeployBroker = keyof typeof DEPLOY;
 const DEPLOY_BROKERS = Object.keys(DEPLOY) as DeployBroker[];

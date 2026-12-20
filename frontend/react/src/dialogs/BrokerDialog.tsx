@@ -6,7 +6,7 @@ import { useStore } from "../state/store";
 
 const EMPTY = {
   name: "", apiKey: "", secretKey: "", consumerKey: "", ucc: "", mobileNumber: "", mpin: "", totpSecret: "", baseUrl: "",
-  clientId: "", accessToken: "", pin: "",
+  clientId: "", accessToken: "", pin: "", apiSession: "", dhanApiKey: "", dhanApiSecret: "",
 };
 type Fields = typeof EMPTY;
 const KOTAK_URL = "https://mis.kotaksecurities.com";
@@ -15,19 +15,22 @@ const REQUIRED: Record<BrokerKind, (keyof Fields)[]> = {
   zerodha: ["name", "apiKey", "secretKey"],
   kotak: ["name", "consumerKey", "ucc", "mobileNumber", "mpin", "totpSecret"],
   dhan: ["name", "clientId"],
+  icici: ["name", "apiKey", "secretKey"],
 };
 
-const LABELS: Record<BrokerKind, string> = { zerodha: "Zerodha", kotak: "Kotak Neo", dhan: "Dhan" };
+const LABELS: Record<BrokerKind, string> = { zerodha: "Zerodha", kotak: "Kotak Neo", dhan: "Dhan", icici: "ICICI Direct" };
 const PURPOSE: Record<BrokerKind, string> = {
   zerodha: "Zerodha streams market data and loads your books.",
   kotak: "Kotak Neo places live strategy and manual orders.",
   dhan: "Dhan shows your available margin and keeps its 24-hour token fresh.",
+  icici: "ICICI Direct (Breeze API) shows your funds, demat holdings and positions. Read-only.",
 };
+const DEFAULT_NAME: Partial<Record<BrokerKind, string>> = { dhan: "Dhan", icici: "ICICI Direct" };
 
 export function BrokerDialog({ initialBroker }: { initialBroker: BrokerKind }) {
-  const { closeDialog, loadDashboard, toast } = useStore();
+  const { closeDialog, openDialog, loadDashboard, toast } = useStore();
   const [broker, setBroker] = useState<BrokerKind>(initialBroker);
-  const [fields, setFields] = useState<Fields>({ ...EMPTY, baseUrl: initialBroker === "kotak" ? KOTAK_URL : "", name: initialBroker === "dhan" ? "Dhan" : "" });
+  const [fields, setFields] = useState<Fields>({ ...EMPTY, baseUrl: initialBroker === "kotak" ? KOTAK_URL : "", name: DEFAULT_NAME[initialBroker] || "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -46,8 +49,9 @@ export function BrokerDialog({ initialBroker }: { initialBroker: BrokerKind }) {
       event.currentTarget.querySelector<HTMLInputElement>(`[name="${missing}"]`)?.focus();
       return;
     }
-    if (broker === "dhan" && !fields.accessToken.trim() && !(fields.pin.trim() && fields.totpSecret.trim())) {
-      setError("Paste an access token, or fill in both PIN and TOTP secret.");
+    if (broker === "dhan" && !fields.accessToken.trim() && !(fields.pin.trim() && fields.totpSecret.trim())
+        && !(fields.dhanApiKey.trim() && fields.dhanApiSecret.trim())) {
+      setError("Give your API key and secret (then log in at Dhan), or paste an access token.");
       return;
     }
     setSaving(true);
@@ -59,12 +63,24 @@ export function BrokerDialog({ initialBroker }: { initialBroker: BrokerKind }) {
         location.href = `/brokers/${result.broker.id}/initialize`;
         return;
       }
-      closeDialog();
       await loadDashboard();
+      if (broker === "icici" || (broker === "dhan" && !result.broker.initialized)) {
+        // Saved but not logged in yet: the details drawer has the login steps.
+        if (broker === "dhan") {
+          openDialog({ kind: "dhanDetails", brokerId: result.broker.id });
+          toast(`${result.broker.name} saved. Click Log in at Dhan to connect it.`, "success");
+          return;
+        }
+        // Without a pasted session the profile is saved but not logged in: the details drawer has the login steps.
+        openDialog({ kind: "iciciDetails", brokerId: result.broker.id });
+        toast(result.broker.initialized ? `${result.broker.name} is connected.` : `${result.broker.name} saved. Log in at ICICI to connect it.`, "success");
+        return;
+      }
+      closeDialog();
       toast(broker === "dhan" ? `${result.broker.name} is connected.` : `${result.broker.name} is initialized and active for live orders.`, "success");
     } catch (failure) {
       const message = (failure as Error).message;
-      setError(`${broker === "kotak" ? "Kotak initialization failed" : broker === "dhan" ? "Dhan connection failed" : "Broker save failed"}: ${message}`);
+      setError(`${broker === "kotak" ? "Kotak initialization failed" : broker === "dhan" ? "Dhan connection failed" : broker === "icici" ? "ICICI Direct connection failed" : "Broker save failed"}: ${message}`);
       toast(message);
     } finally { setSaving(false); }
   };
@@ -75,23 +91,25 @@ export function BrokerDialog({ initialBroker }: { initialBroker: BrokerKind }) {
 
   return (
     <Overlay
-      title={broker === "dhan" ? "Connect Dhan" : `Add ${LABELS[broker]} broker`}
+      title={broker === "dhan" || broker === "icici" ? `Connect ${LABELS[broker]}` : `Add ${LABELS[broker]} broker`}
       subtitle={PURPOSE[broker]}
       onClose={closeDialog}
       closable={!saving}
       onSubmit={submit}
       footer={<>
         <button type="button" className="btn" onClick={closeDialog} disabled={saving}>Cancel</button>
-        <button type="submit" className="btn primary" disabled={saving}>{saving ? <><Spinner />{broker === "dhan" ? "Connecting…" : "Saving…"}</> : broker === "dhan" ? "Connect Dhan" : "Save broker"}</button>
+        <button type="submit" className="btn primary" disabled={saving}>{saving ? <><Spinner />{broker === "dhan" || broker === "icici" ? "Connecting…" : "Saving…"}</> : broker === "dhan" || broker === "icici" ? `Connect ${LABELS[broker]}` : "Save broker"}</button>
       </>}
     >
       <Segmented<BrokerKind> label="Broker" value={broker} onChange={switchBroker} disabled={saving}
-        options={[{ value: "zerodha", label: "Zerodha" }, { value: "kotak", label: "Kotak Neo" }, { value: "dhan", label: "Dhan" }]} />
+        options={[{ value: "zerodha", label: "Zerodha" }, { value: "kotak", label: "Kotak Neo" }, { value: "dhan", label: "Dhan" }, { value: "icici", label: "ICICI Direct" }]} />
       <Alert tone="info">
         {broker === "zerodha"
           ? <>Credentials are encrypted. Redirect URL: <code className="mono">{`${location.origin}/broker/callback`}</code></>
+          : broker === "icici"
+            ? <>Create an app at <a href="https://api.icicidirect.com/apiuser/home" target="_blank" rel="noreferrer">api.icicidirect.com</a> and copy its <b>API key</b> and <b>Secret key</b>. Set its redirect URL to <code className="mono">{`${location.origin}/broker/icici/callback`}</code> so the daily login finishes by itself. Already logged in today? Paste the <b>apisession</b> value too. Everything is encrypted before it is saved.</>
           : broker === "dhan"
-            ? <>On <a href="https://web.dhan.co" target="_blank" rel="noreferrer">web.dhan.co</a> open <b>Profile → Access DhanHQ APIs</b>, generate an <b>Access Token</b> and paste it here. It lasts 24 hours. Add your PIN and TOTP secret too if you want the dashboard to log in again by itself every day. Everything is encrypted before it is saved.</>
+            ? <>Easiest: on <a href="https://web.dhan.co" target="_blank" rel="noreferrer">web.dhan.co</a> open <b>Profile → Trading &amp; Data APIs</b>, choose <b>API key</b>, set the Redirect URL to <code className="mono">{`${location.origin}/broker/dhan/callback`}</code>, and copy the API key and secret here. You then connect each day by logging in at Dhan with your PIN. Or paste a 24-hour access token. Everything is encrypted before it is saved.</>
             : "Credentials are encrypted before being stored."}
       </Alert>
       <Alert>{error}</Alert>
@@ -102,12 +120,20 @@ export function BrokerDialog({ initialBroker }: { initialBroker: BrokerKind }) {
             <Field label="API key">{input("apiKey", { autoComplete: "off" })}</Field>
             <Field label="Secret key">{input("secretKey", { type: "password", autoComplete: "new-password" })}</Field>
           </>
+        ) : broker === "icici" ? (
+          <>
+            <Field label="API key">{input("apiKey", { autoComplete: "off" })}</Field>
+            <Field label="Secret key">{input("secretKey", { type: "password", autoComplete: "new-password" })}</Field>
+            <Field label="API session" hint="Optional: the apisession value after today's login" wide>{input("apiSession", { type: "password", autoComplete: "new-password" })}</Field>
+          </>
         ) : broker === "dhan" ? (
           <>
             <Field label="Dhan client ID" hint="The number shown under your name on Dhan">{input("clientId", { autoComplete: "off", inputMode: "numeric", placeholder: "1100XXXXXX" })}</Field>
-            <Field label="Access token" hint="Valid for 24 hours">{input("accessToken", { type: "password", autoComplete: "new-password" })}</Field>
+            <Field label="API key" hint="Easiest: then 'Log in at Dhan'">{input("dhanApiKey", { autoComplete: "off" })}</Field>
+            <Field label="API secret" hint="Valid 12 months">{input("dhanApiSecret", { type: "password", autoComplete: "new-password" })}</Field>
+            <Field label="Access token" hint="Or: paste one (24 hours)">{input("accessToken", { type: "password", autoComplete: "new-password" })}</Field>
             <Field label="PIN" hint="Optional: automatic daily login">{input("pin", { type: "password", inputMode: "numeric", autoComplete: "new-password" })}</Field>
-            <Field label="TOTP secret" hint="Optional: from Dhan's 'Setup TOTP' page">{input("totpSecret", { type: "password", autoComplete: "new-password" })}</Field>
+            <Field label="TOTP secret" hint="The long code from 'Setup TOTP', not the 6 digits" wide>{input("totpSecret", { type: "password", autoComplete: "new-password" })}</Field>
           </>
         ) : (
           <>

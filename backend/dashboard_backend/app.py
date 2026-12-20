@@ -48,6 +48,7 @@ from livedatafeed import ZerodhaWebSocketLTPFeed
 from option_chain import ZerodhaOptionChainClient
 from unified_option_chain import enrich_leg_with_calculated_greeks
 from broker.dhan import dhan_client as dhan
+from broker.icici import breeze_client as icici
 from broker.instrument_master import start_daily_master_scheduler
 from backtest import fetch_historical_candles, run_backtest
 from dashboard_backend.instrument_catalog import InstrumentCatalog, CATEGORY_LABELS
@@ -385,6 +386,8 @@ class Broker(db.Model):
     def public(self) -> dict[str, Any]:
         if self.broker == "dhan":
             initialized = bool(self.credentials.get("accessToken"))
+        elif self.broker == "icici":
+            initialized = bool(self.credentials.get("sessionToken"))
         else:
             initialized = bool(self.access_token_enc) if self.broker == "zerodha" else bool(self.credentials_enc)
         return {
@@ -1617,6 +1620,8 @@ def _broker_health(broker: Broker) -> dict[str, Any]:
         return {key: value for key, value in result.items() if key != "checkedEpoch"}
     if broker.broker == "dhan":
         return _dhan_health(broker)
+    if broker.broker == "icici":
+        return _icici_health(broker)
     if broker.broker != "zerodha":
         return {"valid": False, "checkedAt": None, "error": "Unsupported broker", "userName": None}
     if not broker.access_token_enc:
@@ -1824,12 +1829,22 @@ def add_broker():
     payload = request.get_json(silent=True) or {}
     name = str(payload.get("name") or "").strip()
     broker_type = str(payload.get("broker") or "zerodha").strip().lower()
-    if broker_type not in {"zerodha", "kotak", "dhan"}:
+    if broker_type not in {"zerodha", "kotak", "dhan", "icici"}:
         return jsonify({"error": "Unsupported broker"}), 400
     if not name:
         return jsonify({"error": "Profile name is required"}), 400
 
-    if broker_type == "dhan":
+    if broker_type == "icici":
+        credentials, error = _icici_credentials_from_payload(payload)
+        if error:
+            return jsonify({"error": error}), 400
+        broker = Broker(
+            name=name, broker="icici",
+            api_key_enc=_encrypt(credentials["apiKey"]), secret_key_enc=_encrypt(credentials["secretKey"]),
+            credentials_enc=_encrypt(json.dumps(credentials)),
+            initialized_at=datetime.now() if credentials.get("sessionToken") else None,
+        )
+    elif broker_type == "dhan":
         credentials, error = _dhan_credentials_from_payload(payload)
         if error:
             return jsonify({"error": error}), 400
@@ -2045,13 +2060,21 @@ def _dhan_new_token(credentials: dict[str, Any]) -> dict[str, Any]:
         try:
             return _dhan_apply_token(credentials, dhan.renew_token(token, credentials["clientId"]))
         except (dhan.DhanError, requests.RequestException):
-            if not (credentials.get("pin") and credentials.get("totpSecret")):
+            if not _dhan_auto_login(credentials):
                 raise
-    if credentials.get("pin") and credentials.get("totpSecret"):
+    if _dhan_auto_login(credentials):
         result = dhan.generate_token(credentials["clientId"], credentials["pin"], _totp_now(credentials["totpSecret"]))
         return _dhan_apply_token(credentials, result)
+    if credentials.get("totpSecret") and not dhan.totp_secret_valid(credentials["totpSecret"]):
+        raise dhan.DhanError("The saved TOTP secret is not a TOTP secret (it should be the long letters-and-digits code from "
+                             "Dhan's 'Setup TOTP' page, not the 6-digit number). Use 'Log in at Dhan' or 'PIN + code' below.")
     raise dhan.DhanError(("The access token has expired." if token else "There is no access token.")
-                         + " Paste a new token from web.dhan.co, or save your PIN and TOTP secret for automatic login.")
+                         + " Use 'Log in at Dhan' or 'PIN + code' below.")
+
+
+def _dhan_auto_login(credentials: dict[str, Any]) -> bool:
+    """Daily login by itself needs the PIN and a real TOTP secret (not the 6-digit code)."""
+    return bool(credentials.get("pin") and dhan.totp_secret_valid(str(credentials.get("totpSecret") or "")))
 
 
 def _dhan_credentials_from_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
@@ -2062,11 +2085,18 @@ def _dhan_credentials_from_payload(payload: dict[str, Any]) -> tuple[dict[str, A
         "expiryTime": dhan.token_expiry(token) if token else None,
         "pin": str(payload.get("pin") or "").strip(),
         "totpSecret": str(payload.get("totpSecret") or "").strip().replace(" ", ""),
+        "apiKey": str(payload.get("dhanApiKey") or "").strip(),
+        "apiSecret": str(payload.get("dhanApiSecret") or "").strip(),
     }
     if not credentials["clientId"]:
         return {}, "Dhan client ID is required"
+    if credentials["totpSecret"] and not dhan.totp_secret_valid(credentials["totpSecret"]):
+        return {}, ("That is not a TOTP secret: it should be the long letters-and-digits code from Dhan's 'Setup TOTP' "
+                    "page, not the 6-digit number from the app. Leave it empty and use 'Log in at Dhan' instead.")
+    if not token and credentials["apiKey"] and credentials["apiSecret"]:
+        return credentials, None          # saved; the user logs in at Dhan next (consent flow)
     if not token and not (credentials["pin"] and credentials["totpSecret"]):
-        return {}, "Paste an access token, or give your PIN and TOTP secret"
+        return {}, "Give your Dhan API key and secret (then log in at Dhan), or paste an access token"
     try:
         if not token:
             credentials = _dhan_apply_token(credentials, dhan.generate_token(
@@ -2126,7 +2156,11 @@ def _dhan_details(broker: Broker, health: dict[str, Any]) -> dict[str, Any]:
         "ddpi": credentials.get("ddpi"),
         "expiryTime": credentials.get("expiryTime"),
         "expiresInSeconds": round(left) if left is not None else None,
-        "autoLogin": bool(credentials.get("pin") and credentials.get("totpSecret")),
+        "autoLogin": _dhan_auto_login(credentials),
+        "badTotpSecret": bool(credentials.get("totpSecret")) and not dhan.totp_secret_valid(str(credentials.get("totpSecret"))),
+        "apiKeySaved": bool(credentials.get("apiKey") and credentials.get("apiSecret")),
+        "loginUrl": url_for("dhan_login_start", broker_id=broker.id),
+        "redirectUrl": url_for("dhan_callback", _external=True),
         "connected": bool(health.get("valid")),
         "funds": health.get("funds"),
         "error": health.get("error"),
@@ -2186,6 +2220,348 @@ def dhan_disconnect(broker_id: int):
     credentials = {**broker.credentials, "accessToken": "", "expiryTime": None, "disconnected": True}
     _dhan_save(broker, credentials)
     return jsonify({**_dhan_details(broker, _dhan_health(broker, force=True)), "message": "Dhan disconnected."})
+
+
+def _dhan_connected_reply(broker: Broker, credentials: dict[str, Any], message: str):
+    _dhan_save(broker, credentials)
+    return jsonify({**_dhan_details(broker, _dhan_health(broker, force=True)), "message": message})
+
+
+@app.post("/api/brokers/<int:broker_id>/dhan/apikey")
+@login_required
+def dhan_set_api_key(broker_id: int):
+    """Save the Dhan API key + secret (12 months) for 'Log in at Dhan'. Also clears a wrong TOTP secret if asked."""
+    broker = _dhan_broker_or_404(broker_id)
+    payload = request.get_json(silent=True) or {}
+    api_key, api_secret = str(payload.get("apiKey") or "").strip(), str(payload.get("apiSecret") or "").strip()
+    if not api_key or not api_secret:
+        return jsonify({"error": "Enter both the API key and the API secret from web.dhan.co"}), 400
+    credentials = {**broker.credentials, "apiKey": api_key, "apiSecret": api_secret}
+    try:      # proves the key works (a consent is cheap: Dhan allows 25 a day)
+        dhan.generate_consent(credentials["clientId"], api_key, api_secret)
+    except dhan.DhanError as exc:
+        return jsonify({"error": f"Dhan did not accept the API key: {exc}"}), 400
+    except requests.RequestException as exc:
+        return jsonify({"error": f"Could not reach Dhan: {exc}"}), 502
+    _dhan_save(broker, credentials)
+    return jsonify({**_dhan_details(broker, _dhan_health(broker, force=True)), "message": "API key saved. Now click Log in at Dhan."})
+
+
+@app.post("/api/brokers/<int:broker_id>/dhan/code")
+@login_required
+def dhan_connect_with_code(broker_id: int):
+    """Connect now with the PIN and the current 6-digit code from the authenticator app (nothing extra is saved)."""
+    broker = _dhan_broker_or_404(broker_id)
+    payload = request.get_json(silent=True) or {}
+    pin, code = str(payload.get("pin") or "").strip(), str(payload.get("code") or "").strip().replace(" ", "")
+    if not pin or not (code.isdigit() and len(code) == 6):
+        return jsonify({"error": "Enter your Dhan PIN and the 6-digit code shown in your authenticator app"}), 400
+    try:
+        result = dhan.generate_token(broker.credentials["clientId"], pin, code)
+    except dhan.DhanError as exc:
+        return jsonify({"error": f"{exc}. Check the PIN, and use a fresh code (it changes every 30 seconds)."}), 400
+    except requests.RequestException as exc:
+        return jsonify({"error": f"Could not reach Dhan: {exc}"}), 502
+    return _dhan_connected_reply(broker, _dhan_apply_token(broker.credentials, result), "Dhan connected for 24 hours.")
+
+
+@app.post("/api/brokers/<int:broker_id>/dhan/consent")
+@login_required
+def dhan_paste_consent(broker_id: int):
+    """Finish 'Log in at Dhan' by hand: paste the address Dhan opened after login (…?tokenId=…)."""
+    broker = _dhan_broker_or_404(broker_id)
+    credentials = broker.credentials
+    if not (credentials.get("apiKey") and credentials.get("apiSecret")):
+        return jsonify({"error": "Save the Dhan API key and secret first"}), 400
+    try:
+        token_id = dhan.clean_token_id(str((request.get_json(silent=True) or {}).get("tokenId") or ""))
+        if not token_id:
+            raise dhan.DhanError("Paste the address Dhan opened after login")
+        result = dhan.consume_consent(token_id, credentials["apiKey"], credentials["apiSecret"])
+    except dhan.DhanError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except requests.RequestException as exc:
+        return jsonify({"error": f"Could not reach Dhan: {exc}"}), 502
+    return _dhan_connected_reply(broker, _dhan_apply_token(credentials, result), "Dhan connected.")
+
+
+@app.get("/brokers/<int:broker_id>/dhan/login")
+@login_required
+def dhan_login_start(broker_id: int):
+    """Start 'Log in at Dhan': Dhan's own login page (PIN / OTP), which returns to /broker/dhan/callback."""
+    broker = _dhan_broker_or_404(broker_id)
+    credentials = broker.credentials
+    if not (credentials.get("apiKey") and credentials.get("apiSecret")):
+        return redirect(url_for("dashboard", broker_error="Save your Dhan API key and secret first (Dhan card → Broker details)."))
+    try:
+        consent = dhan.generate_consent(credentials["clientId"], credentials["apiKey"], credentials["apiSecret"])
+    except (dhan.DhanError, requests.RequestException) as exc:
+        return redirect(url_for("dashboard", broker_error=f"Dhan login could not start: {exc}"))
+    session["dhan_broker_id"] = broker.id
+    return redirect(dhan.consent_login_url(consent))
+
+
+@app.get("/broker/dhan/callback")
+@login_required
+def dhan_callback():
+    token_id = next((value for key, value in request.args.items() if key.lower() == "tokenid"), "").strip()
+    if not token_id:
+        return redirect(url_for("dashboard", broker_error="Dhan did not return a login. Try Log in at Dhan again."))
+    broker_id = session.pop("dhan_broker_id", None)
+    broker = db.session.get(Broker, int(broker_id)) if broker_id else None
+    if broker is None:
+        profiles = Broker.query.filter_by(broker="dhan").all()
+        broker = profiles[0] if len(profiles) == 1 else None
+    if broker is None or broker.broker != "dhan":
+        return redirect(url_for("dashboard", broker_error="Dhan profile not found."))
+    credentials = broker.credentials
+    try:
+        result = dhan.consume_consent(token_id, credentials["apiKey"], credentials["apiSecret"])
+    except (dhan.DhanError, requests.RequestException, KeyError) as exc:
+        return redirect(url_for("dashboard", broker_error=f"Dhan login failed: {exc}"))
+    _dhan_save(broker, _dhan_apply_token(credentials, result))
+    return redirect(url_for("dashboard", broker_ready="1"))
+
+
+@app.get("/api/dhan/account")
+@login_required
+def dhan_account_page():
+    """The Dhan page: funds in full, demat holdings, today's positions and orders. Read-only (4 calls)."""
+    broker = Broker.query.filter_by(broker="dhan").order_by(Broker.created_at).first()
+    if broker is None:
+        return jsonify({"connected": False, "brokerId": None, "error": "No Dhan account. Connect it from the top bar."})
+    health = _dhan_health(broker, force=request.args.get("refresh") == "1")
+    credentials = broker.credentials
+    base = {"brokerId": broker.id, "name": broker.name, "clientId": credentials.get("clientId"),
+            "clientName": credentials.get("clientName"), "funds": health.get("funds"), "expiryTime": credentials.get("expiryTime"),
+            "checkedAt": datetime.now(EXCHANGE_TZ).isoformat(timespec="seconds")}
+    if not health.get("valid"):
+        return jsonify({**base, "connected": False, "error": health.get("error") or "Connect Dhan from the top bar"})
+    token = credentials["accessToken"]
+    try:
+        holdings = dhan.holdings(token)
+        positions = dhan.positions(token)
+        orders = dhan.orders(token)
+        try:
+            profile = dhan.profile(token)
+        except dhan.DhanError:
+            profile = None
+    except (dhan.DhanError, requests.RequestException) as exc:
+        return jsonify({**base, "connected": False, "error": str(exc)})
+    return jsonify({**base, "connected": True, "error": None, "holdings": holdings, "positions": positions,
+                    "orders": orders, "profile": profile})
+
+
+# ------------------------------------------------------------------ ICICI Direct account (Breeze API: funds, holdings)
+# Credentials (encrypted): apiKey, secretKey, sessionToken (from the daily login), userId, userName, loggedInAt.
+# ICICI needs a browser login (with OTP) once a day; there is no token renewal. Nothing here places orders.
+
+ICICI_HEALTH_TTL = 300        # funds = 2 calls; ICICI allows 5000 a day (also used by data downloads)
+
+
+def _icici_save(broker: Broker, credentials: dict[str, Any]) -> None:
+    broker.credentials_enc = _encrypt(json.dumps(credentials))
+    broker.initialized_at = datetime.now()
+    db.session.commit()
+    with broker_health_lock:
+        broker_health.pop(broker.id, None)
+
+
+def _icici_login(credentials: dict[str, Any], api_session: str) -> dict[str, Any]:
+    """Turn the API session from ICICI's login redirect into a session token, and prove it works."""
+    details = icici.customer_details(credentials["apiKey"], icici.clean_session(api_session))
+    icici.funds(credentials["apiKey"], credentials["secretKey"], details["sessionToken"])
+    credentials = {**credentials, **details, "loggedInAt": datetime.now(EXCHANGE_TZ).isoformat(timespec="seconds")}
+    credentials.pop("disconnected", None)
+    return credentials
+
+
+def _icici_credentials_from_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    credentials: dict[str, Any] = {
+        "apiKey": str(payload.get("apiKey") or "").strip(),
+        "secretKey": str(payload.get("secretKey") or "").strip(),
+    }
+    if not credentials["apiKey"] or not credentials["secretKey"]:
+        return {}, "ICICI API key and secret key are required"
+    api_session = str(payload.get("apiSession") or "").strip()
+    if not api_session:
+        return credentials, None          # saved; the user logs in at ICICI next
+    try:
+        return _icici_login(credentials, api_session), None
+    except icici.IciciError as exc:
+        return {}, f"ICICI login failed: {exc}"
+    except requests.RequestException as exc:
+        return {}, f"Could not reach ICICI Direct: {exc}"
+
+
+def _icici_health(broker: Broker, force: bool = False) -> dict[str, Any]:
+    """Connection state plus funds, cached for five minutes."""
+    now = time.time()
+    with broker_health_lock:
+        cached = broker_health.get(broker.id)
+        # a failure is kept only 30 s, so a new login (saved by another request or process) shows up quickly
+        if cached and not force and now - cached["checkedEpoch"] < (ICICI_HEALTH_TTL if cached.get("valid") else 30):
+            return {key: value for key, value in cached.items() if key != "checkedEpoch"}
+    credentials = broker.credentials
+    base = {"checkedAt": datetime.now().isoformat(timespec="seconds"), "userName": credentials.get("userName") or None}
+    if credentials.get("disconnected"):
+        return {**base, "valid": False, "error": "Disconnected", "funds": None}
+    if not credentials.get("sessionToken"):
+        return {**base, "valid": False, "error": "Log in at ICICI Direct", "funds": None}
+    try:
+        funds = icici.funds(credentials["apiKey"], credentials["secretKey"], credentials["sessionToken"])
+        result = {**base, "valid": True, "error": None, "funds": funds}
+    except (icici.IciciError, requests.RequestException) as exc:
+        result = {**base, "valid": False, "error": str(exc), "funds": None}
+    with broker_health_lock:
+        broker_health[broker.id] = {**result, "checkedEpoch": now}
+    return result
+
+
+def _icici_broker_or_404(broker_id: int) -> Broker:
+    broker = db.get_or_404(Broker, broker_id)
+    if broker.broker != "icici":
+        abort(404)
+    return broker
+
+
+def _icici_details(broker: Broker, health: dict[str, Any], with_holdings: bool = False) -> dict[str, Any]:
+    credentials = broker.credentials
+    details: dict[str, Any] = {
+        "broker": {**broker.public(), "initialized": bool(health.get("valid"))},
+        "userId": credentials.get("userId"),
+        "userName": credentials.get("userName"),
+        "segments": credentials.get("segments") or [],
+        "loggedInAt": credentials.get("loggedInAt"),
+        "connected": bool(health.get("valid")),
+        "funds": health.get("funds"),
+        "error": health.get("error"),
+        "checkedAt": health.get("checkedAt"),
+        "loginUrl": url_for("icici_login_start", broker_id=broker.id),
+        "redirectUrl": url_for("icici_callback", _external=True),
+        "holdings": None,
+        "positions": None,
+    }
+    if with_holdings and health.get("valid"):
+        keys = (credentials["apiKey"], credentials["secretKey"], credentials["sessionToken"])
+        try:
+            details["holdings"] = icici.demat_holdings(*keys)
+            details["positions"] = icici.positions(*keys)
+        except (icici.IciciError, requests.RequestException) as exc:
+            details["holdingsError"] = str(exc)
+    return details
+
+
+@app.get("/api/brokers/<int:broker_id>/icici")
+@login_required
+def icici_account(broker_id: int):
+    broker = _icici_broker_or_404(broker_id)
+    health = _icici_health(broker, force=request.args.get("refresh") == "1")
+    return jsonify(_icici_details(broker, health, with_holdings=request.args.get("holdings") == "1"))
+
+
+@app.post("/api/brokers/<int:broker_id>/icici/session")
+@login_required
+def icici_set_session(broker_id: int):
+    """Finish the daily login by hand: paste the apisession value (or the whole redirected address)."""
+    broker = _icici_broker_or_404(broker_id)
+    api_session = str((request.get_json(silent=True) or {}).get("apiSession") or "").strip()
+    if not api_session:
+        return jsonify({"error": "Paste the apisession value from the address bar after logging in at ICICI"}), 400
+    try:
+        credentials = _icici_login(broker.credentials, api_session)
+    except icici.IciciError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except requests.RequestException as exc:
+        return jsonify({"error": f"Could not reach ICICI Direct: {exc}"}), 502
+    _icici_save(broker, credentials)
+    return jsonify({**_icici_details(broker, _icici_health(broker, force=True)), "message": "ICICI Direct connected."})
+
+
+@app.post("/api/brokers/<int:broker_id>/icici/disconnect")
+@login_required
+def icici_disconnect(broker_id: int):
+    """Forget today's session token. The API key and secret stay, so reconnecting is one login."""
+    broker = _icici_broker_or_404(broker_id)
+    credentials = {**broker.credentials, "sessionToken": "", "disconnected": True}
+    _icici_save(broker, credentials)
+    return jsonify({**_icici_details(broker, _icici_health(broker, force=True)), "message": "ICICI Direct disconnected."})
+
+
+@app.get("/api/icici/fno")
+@login_required
+def icici_fno():
+    """The ICICI Direct page: open F&O positions, recent F&O orders, NIFTY spot and F&O margin. Read-only."""
+    broker = Broker.query.filter_by(broker="icici").order_by(Broker.created_at).first()
+    if broker is None:
+        return jsonify({"connected": False, "brokerId": None, "error": "No ICICI Direct account. Connect it from the top bar."})
+    health = _icici_health(broker)
+    base = {"brokerId": broker.id, "name": broker.name, "userId": broker.credentials.get("userId"),
+            "funds": health.get("funds"), "checkedAt": datetime.now(EXCHANGE_TZ).isoformat(timespec="seconds")}
+    if not health.get("valid"):
+        return jsonify({**base, "connected": False, "error": health.get("error") or "Log in at ICICI Direct"})
+    credentials = broker.credentials
+    keys = (credentials["apiKey"], credentials["secretKey"], credentials["sessionToken"])
+    days = max(1, min(request.args.get("days", default=7, type=int) or 7, 30))
+    today = datetime.now(EXCHANGE_TZ)
+    try:
+        positions = [row for row in icici.positions(*keys) if row["segment"].lower() == "fno" and row["quantity"]]
+        orders = icici.orders(*keys, today - timedelta(days=days - 1), today)
+        underlying = positions[0]["symbol"] if positions else "NIFTY"
+        spot = icici.index_quote(*keys, underlying)
+        # Option chains of the expiries held (2 calls each): previous close for Day's P&L, open interest for the chart.
+        chains: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for symbol, expiry in sorted({(row["symbol"], row["expiryDate"]) for row in positions
+                                      if row["expiryDate"] and row["right"].lower() in ("call", "put")}):
+            for right in ("call", "put"):
+                chains[(symbol, expiry, right)] = icici.option_chain(*keys, symbol, expiry, right)
+    except (icici.IciciError, requests.RequestException) as exc:
+        return jsonify({**base, "connected": False, "error": str(exc)})
+
+    for row in positions:
+        quote = chains.get((row["symbol"], row["expiryDate"], row["right"].lower()), {}).get("strikes", {}).get(row["strike"])
+        sign = -1 if row["action"].lower() == "sell" else 1
+        row["previousClose"] = quote["previousClose"] if quote else None
+        # Held from before today (ICICI gives no open time): day P&L = move since yesterday's close.
+        row["dayPnl"] = (row["ltp"] - quote["previousClose"]) * row["quantity"] * sign if quote and quote["previousClose"] and row["ltp"] else None
+    oi: list[dict[str, Any]] = []
+    nearest = min((key[1] for key in chains if key[0] == underlying), default=None)
+    if nearest:
+        calls = chains[(underlying, nearest, "call")]["strikes"]
+        puts = chains[(underlying, nearest, "put")]["strikes"]
+        oi = [{"strike": strike, "callOi": calls.get(strike, {}).get("oi"), "putOi": puts.get(strike, {}).get("oi")}
+              for strike in sorted(set(calls) | set(puts))]
+    return jsonify({**base, "connected": True, "error": None, "positions": positions, "orders": orders, "spot": spot,
+                    "days": days, "oi": oi, "oiExpiry": nearest})
+
+
+@app.get("/brokers/<int:broker_id>/icici/login")
+@login_required
+def icici_login_start(broker_id: int):
+    """Send the browser to ICICI's login page; ICICI comes back to /broker/icici/callback (if that is the app's redirect URL)."""
+    broker = _icici_broker_or_404(broker_id)
+    session["icici_broker_id"] = broker.id
+    return redirect(icici.login_url(broker.credentials.get("apiKey") or broker.api_key))
+
+
+@app.get("/broker/icici/callback")
+@login_required
+def icici_callback():
+    api_session = next((value for key, value in request.args.items() if key.lower() in ("apisession", "api_session")), "")
+    if not api_session.strip():
+        return redirect(url_for("dashboard", broker_error="ICICI did not return an API session. Log in at ICICI Direct again."))
+    broker_id = session.pop("icici_broker_id", None)
+    broker = db.session.get(Broker, int(broker_id)) if broker_id else None
+    if broker is None:       # login started outside the dashboard: use the only ICICI profile, if there is one
+        profiles = Broker.query.filter_by(broker="icici").all()
+        broker = profiles[0] if len(profiles) == 1 else None
+    if broker is None or broker.broker != "icici":
+        return redirect(url_for("dashboard", broker_error="ICICI profile not found. Use 'Log in at ICICI' on the ICICI card."))
+    try:
+        _icici_save(broker, _icici_login(broker.credentials, api_session))
+    except (icici.IciciError, requests.RequestException) as exc:
+        return redirect(url_for("dashboard", broker_error=f"ICICI login failed: {exc}"))
+    return redirect(url_for("dashboard", broker_ready="1"))
 
 
 @app.get("/brokers/<int:broker_id>/initialize")

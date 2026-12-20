@@ -85,7 +85,7 @@ function PayoffTable({ legs, carry, booked, spot, targetAt, expiryAt, range }: {
   );
 }
 
-export function PositionAnalyzer({ groupKey, paper }: { groupKey: string; paper?: { title: string; rows: BookRow[] } }) {
+export function PositionAnalyzer({ groupKey, paper }: { groupKey: string; paper?: { title: string; rows: BookRow[]; data?: AnalyzerData; source?: string } }) {
   const { books, bookMode, brokerId, closeDialog } = useStore();
   const groups = useMemo(() => analyzableGroups(groupPositions(paper ? paper.rows : bookModeRows(books.positions, bookMode))), [paper, books.positions, bookMode]);
   const [selectedKey, setSelectedKey] = useState(groupKey);
@@ -106,6 +106,11 @@ export function PositionAnalyzer({ groupKey, paper }: { groupKey: string; paper?
 
   const load = useCallback(async (quiet = false) => {
     if (!group || !symbols) return;
+    if (paper?.data) {       // prices handed in by the caller (ICICI page): nothing to fetch
+      setData(paper.data);
+      setFetchedAt(Date.now());
+      return;
+    }
     if (!quiet) setLoading(true);
     try {
       const params = new URLSearchParams({ underlying: group.name, exchange: group.exchange, symbols });
@@ -117,7 +122,7 @@ export function PositionAnalyzer({ groupKey, paper }: { groupKey: string; paper?
     } catch (failure) {
       setError((failure as Error).message);
     } finally { setLoading(false); }
-  }, [group?.key, symbols, brokerId]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [group?.key, symbols, brokerId, paper?.data]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // New underlying: start clean.
   useEffect(() => {
@@ -175,7 +180,8 @@ export function PositionAnalyzer({ groupKey, paper }: { groupKey: string; paper?
 
   return (
     <Overlay size="full" title={paper ? `Analyze positions · ${paper.title}` : "Analyze positions"}
-      subtitle={data ? `Live prices from Zerodha at ${new Date(fetchedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", second: "2-digit" })} IST · refreshes every 30 s` : "Payoff, breakevens and Greeks for your open F&O positions"}
+      subtitle={data && paper?.data ? `Prices from ${paper.source || "the page"} at ${new Date(fetchedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", second: "2-digit" })} IST · close and reopen for newer prices`
+        : data ? `Live prices from Zerodha at ${new Date(fetchedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", second: "2-digit" })} IST · refreshes every 30 s` : "Payoff, breakevens and Greeks for your open F&O positions"}
       onClose={closeDialog} headExtra={headExtra}>
       {!groups.length ? (
         <div className="empty"><strong>No F&amp;O positions to analyze.</strong><span>Futures and options positions appear here once you hold them.</span></div>

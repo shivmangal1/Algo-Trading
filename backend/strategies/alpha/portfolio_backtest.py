@@ -6,6 +6,7 @@ quantity() and charges(). Fills at the daily close instead of the 3:20 pm bid/as
 Writes
   backtest_results/alpha_green/fno_10slots/   daily.csv, trades.csv, summary.csv  (read by the dashboard's record)
   backend/strategies/alpha/results/portfolio_fno.md                              (the report, kept with the strategy)
+  backend/strategies/alpha/results/portfolio_fno_equity.png, _tearsheet.png      (matplotlib + pyfolio charts)
 
 Caveat: the stock list is today's F&O list, so stocks that left F&O since the start are missing
 (survivorship bias: results look somewhat better than reality).
@@ -27,9 +28,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from strategies.alpha import backtest as bt  # noqa: E402
 from strategies.alpha import paper_bot as pb  # noqa: E402
+from strategies.alpha import tearsheet  # noqa: E402
 
 RUN_DIR = pb.ROOT_DIR / "backtest_results" / "alpha_green" / "fno_10slots"
 REPORT = bt.RESULTS_DIR / "portfolio_fno.md"
+EQUITY_PNG = bt.RESULTS_DIR / "portfolio_fno_equity.png"        # equity vs NIFTY + drawdown (matplotlib)
+TEAR_PNG = bt.RESULTS_DIR / "portfolio_fno_tearsheet.png"       # full pyfolio returns tear sheet
 
 
 def simulate(data: dict[str, list[bt.Row]], days: list, capital: float = pb.CAPITAL, slots: int = pb.SLOTS):
@@ -160,6 +164,9 @@ def main() -> int:
         *(f"| {t['symbol']} | {t['entry_date']} | {t['exit_date']} | {t['days']} | {t['return_pct']:+.1f}% | ₹{t['trade_pnl']:,.0f} |" for t in worst), "",
         f"All trades: `backtest_results/alpha_green/{RUN_DIR.name}/trades.csv`.", "",
     ]
+    returns = tearsheet.daily_returns(daily, capital)
+    bench_returns = tearsheet.benchmark_returns(bench, returns.index)
+    lines += tearsheet.report_lines(returns, bench_returns, capital, EQUITY_PNG, TEAR_PNG)
     REPORT.write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines[:18]))
     print(f"-> {REPORT.relative_to(pb.ROOT_DIR)}")
