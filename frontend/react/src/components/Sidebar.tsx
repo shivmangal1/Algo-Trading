@@ -18,6 +18,7 @@ export function Sidebar({ route, collapsed, onToggle }: { route: Route; collapse
     { route: "icici", label: "ICICI F&O", icon: <span className="dhan-logo icici-logo nav-logo" aria-hidden="true">i</span> },
     { route: "dhan", label: "Dhan account", icon: <span className="dhan-logo nav-logo" aria-hidden="true">ध</span> },
     { route: "chain", label: "Option chain", icon: <IconLayers /> },
+    { route: "investment", label: "Option investment", icon: <IconTrend /> },
     { route: "watchlist", label: "Watchlist", icon: <IconHeart /> },
     { route: "scanner", label: "Scanner", icon: <IconSearch /> },
     { route: "advisory", label: "Advisory", icon: <IconTrend /> },

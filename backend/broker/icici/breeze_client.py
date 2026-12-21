@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
@@ -23,6 +24,7 @@ import requests
 
 LOGIN_URL = "https://api.icicidirect.com/apiuser/login?api_key="
 API_URL = "https://api.icicidirect.com/breezeapi/api/v1"
+HISTORY_URL = "https://breezeapi.icicidirect.com/api/v2/historicalcharts"
 TIMEOUT = 15
 
 FUND_FIELDS = {
@@ -255,6 +257,40 @@ def option_chain(api_key: str, secret: str, session_token: str, stock_code: str,
             "oi": _number(row.get("open_interest")), "oiChange": _number(row.get("chnge_oi")),
         }
     return {"spot": spot, "strikes": strikes}
+
+
+def candles(api_key: str, session_token: str, product: str, expiry: str, right: str, strike: float, start: str, end: str,
+            interval: str = "30minute", stock_code: str = "NIFTY", session: requests.Session | None = None) -> list[dict[str, Any]]:
+    """Past candles, oldest first: {day, time, open, high, low, close, volume, oi}. Expired contracts included.
+
+    `product`: "options" (with `right` "call"/"put" and `strike`), "futures", or "cash" (the index). Dates are
+    "YYYY-MM-DD", both included. No data is an empty list. A busy reply or a dropped connection is tried again."""
+    params = {"stock_code": stock_code, "exch_code": "NSE" if product == "cash" else "NFO", "product_type": product,
+              "from_date": f"{start}T09:15:00.000Z", "to_date": f"{end}T15:30:00.000Z", "interval": interval}
+    if product != "cash":
+        params["expiry_date"] = f"{expiry}T07:00:00.000Z"
+    if product == "options":
+        params.update(right=right, strike_price=f"{strike:g}")
+    headers = {"Content-Type": "application/json", "X-SessionToken": session_token, "apikey": api_key}
+    tries = 4
+    for attempt in range(tries):
+        try:
+            rows = _body((session or requests).get(HISTORY_URL, params=params, headers=headers, timeout=TIMEOUT))
+            break
+        except IciciError as exc:
+            if "no data" in str(exc).lower():
+                return []
+            if "log in" in str(exc).lower() or attempt == tries - 1:
+                raise
+        except requests.RequestException as exc:
+            if attempt == tries - 1:
+                raise IciciError("the connection was dropped several times. Try again in a minute.") from exc
+        time.sleep(2 * (attempt + 1))
+    out = [{"day": str(row["datetime"])[:10], "time": str(row["datetime"])[11:16],
+            **{key: _number(row.get(key)) for key in ("open", "high", "low", "close", "volume")},
+            "oi": _number(row.get("open_interest"))}
+           for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict) and row.get("datetime")]
+    return sorted(out, key=lambda row: (row["day"], row["time"]))
 
 
 def index_quote(api_key: str, secret: str, session_token: str, stock_code: str = "NIFTY",

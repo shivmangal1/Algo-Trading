@@ -2547,6 +2547,45 @@ def icici_fno():
                     "days": days, "oi": oi, "oiExpiry": nearest})
 
 
+@app.get("/api/option-investment/choices")
+@login_required
+def option_investment_choices():
+    """The Option investment page's dropdowns: every NIFTY expiry since July 2024, each with its trading days."""
+    import option_investment
+
+    return jsonify({"expiries": option_investment.choices(datetime.now(EXCHANGE_TZ))})
+
+
+@app.get("/api/option-investment")
+@login_required
+def option_investment_day():
+    """Put and call investment of one NIFTY expiry on one day (option_investment.py). Read-only: from the files
+    option_history.py saved, else from ICICI Direct."""
+    import option_history
+    import option_investment
+
+    expiry, day = str(request.args.get("expiry") or ""), str(request.args.get("date") or "")
+    now = datetime.now(EXCHANGE_TZ)
+    if not any(row["expiry"] == expiry and day in row["dates"] for row in option_investment.choices(now)):
+        return jsonify({"error": "Choose an expiry and a date from the lists"}), 400
+    broker = Broker.query.filter_by(broker="icici").order_by(Broker.created_at).first()
+    credentials = broker.credentials if broker else {}
+    http = requests.Session()
+
+    def fetch(product: str, contract: str, right: str, strike: float, start: str, end: str) -> list[dict[str, Any]]:
+        if not credentials.get("sessionToken"):         # saved days open without a login
+            raise icici.IciciError("Log in at ICICI Direct (top bar) to fetch this day.")
+        return icici.candles(credentials["apiKey"], credentials["sessionToken"], product, contract, right, strike,
+                             start, end, session=http)
+
+    try:
+        return jsonify(option_investment.load_day(expiry, day, option_history.saved_first(fetch), now, refresh=request.args.get("refresh") == "1"))
+    except LookupError as exc:
+        return jsonify({"error": str(exc).strip("'")}), 404
+    except (icici.IciciError, requests.RequestException) as exc:
+        return jsonify({"error": f"ICICI Direct: {exc}"}), 502
+
+
 @app.get("/brokers/<int:broker_id>/icici/login")
 @login_required
 def icici_login_start(broker_id: int):

@@ -17,6 +17,7 @@ import { ConsolePage } from "./pages/Console";
 import { DhanAccountPage } from "./pages/DhanAccount";
 import { IciciFnoPage } from "./pages/IciciFno";
 import { OptionChainPage } from "./pages/OptionChain";
+import { OptionInvestmentPage } from "./pages/OptionInvestment";
 import { OverviewPage } from "./pages/Overview";
 import { PaperBotPage } from "./pages/PaperBot";
 import { ScannerPage } from "./pages/Scanner";
@@ -25,8 +26,8 @@ import { WatchlistPage } from "./pages/Watchlist";
 import { useWatchlist } from "./lib/watchlist";
 import { useStore } from "./state/store";
 
-export type Route = "overview" | "strategies" | "console" | "books" | "kotak" | "icici" | "dhan" | "chain" | "scanner" | "advisory" | "backtest" | "paperbot" | "watchlist";
-const ROUTES: Route[] = ["overview", "strategies", "console", "books", "kotak", "icici", "dhan", "chain", "scanner", "advisory", "backtest", "paperbot", "watchlist"];
+export type Route = "overview" | "strategies" | "console" | "books" | "kotak" | "icici" | "dhan" | "chain" | "investment" | "scanner" | "advisory" | "backtest" | "paperbot" | "watchlist";
+const ROUTES: Route[] = ["overview", "strategies", "console", "books", "kotak", "icici", "dhan", "chain", "investment", "scanner", "advisory", "backtest", "paperbot", "watchlist"];
 
 function currentRoute(): Route {
   const name = location.hash.replace(/^#\/?/, "").split("/")[0] as Route;  // "#/paperbot/<bot>" -> paperbot
@@ -53,7 +54,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const titles: Record<Route, string> = { overview: "Dashboard", strategies: "Strategies", console: "Live console", books: "Trading books", kotak: "Kotak Neo", icici: "ICICI F&O", dhan: "Dhan account", chain: "Option chain", scanner: "Scanner", advisory: "Advisory", backtest: "Backtest", paperbot: "Paper bots", watchlist: "Watchlist" };
+    const titles: Record<Route, string> = { overview: "Dashboard", strategies: "Strategies", console: "Live console", books: "Trading books", kotak: "Kotak Neo", icici: "ICICI F&O", dhan: "Dhan account", chain: "Option chain", investment: "Option investment", scanner: "Scanner", advisory: "Advisory", backtest: "Backtest", paperbot: "Paper bots", watchlist: "Watchlist" };
     document.title = `${titles[route]} · AlphaX`;
   }, [route]);
 
@@ -79,6 +80,7 @@ export function App() {
           {route === "icici" && <IciciFnoPage />}
           {route === "dhan" && <DhanAccountPage />}
           {route === "chain" && <OptionChainPage />}
+          {route === "investment" && <OptionInvestmentPage />}
           {route === "scanner" && <ScannerPage />}
           {route === "advisory" && <AdvisoryPage />}
           {route === "backtest" && <BacktestPage />}
