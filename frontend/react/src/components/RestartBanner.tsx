@@ -20,7 +20,7 @@ export function RestartBanner() {
     <div className="restart-banner">
       <Alert tone="warn">
         <b>Restart needed.</b> The dashboard code changed at {at(health.code_changed)}, after the server started at {at(health.started)}.
-        It keeps running the old code (new bots show as "Unknown paper bot") until you press Ctrl+C in its terminal and run <code>python run.py</code> again.
+        It keeps running the old code (new bots show as "Unknown paper bot") until you run <code>python run.py --restart</code> in the project folder. Active live strategies stop for a few seconds and resume with it.
       </Alert>
     </div>
   );
