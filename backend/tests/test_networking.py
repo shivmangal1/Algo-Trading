@@ -51,6 +51,27 @@ class OutboundNetworkingTests(unittest.TestCase):
             kite = configure_kite_client(KiteConnect(api_key="test"), username="admin")
         self.assertEqual(kite.reqsession.get_adapter("https://").source_address, ("5.9.131.117", 0))
 
+    def test_zerodha_stays_on_ipv4_when_no_source_ip_is_configured(self):
+        from kiteconnect import KiteConnect
+        with patch.dict(os.environ, {}, clear=True):
+            session = build_user_requests_session(broker="zerodha")
+            kite = configure_kite_client(KiteConnect(api_key="test"))
+        for item in (session, kite.reqsession):
+            self.assertEqual(item.get_adapter("https://api.kite.trade").source_address, ("0.0.0.0", 0))
+
+    def test_an_ipv6_address_is_skipped_for_the_ipv4_one(self):
+        import socket
+        import threading
+        from urllib3.util import connection
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            port = server.getsockname()[1]
+            threading.Thread(target=lambda: server.accept()[0].close(), daemon=True).start()
+            found = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0)),
+                     (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+            with patch("urllib3.util.connection.socket.getaddrinfo", return_value=found):
+                with connection.create_connection(("broker.test", port), 5, source_address=("0.0.0.0", 0)) as sock:
+                    self.assertEqual(sock.family, socket.AF_INET)
+
     def test_kotak_uses_default_route_when_no_source_ip_is_configured(self):
         with patch.dict(os.environ, {}, clear=True):
             session = build_user_requests_session(broker="kotak")

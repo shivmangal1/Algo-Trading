@@ -43,6 +43,12 @@ def get_assigned_outbound_ip(user_id: int | None = None, broker: str | None = No
     return value
 
 
+# Zerodha accepts orders only from the IPs registered in the Kite developer console. Windows prefers IPv6, whose
+# address changes by itself, so Zerodha traffic is kept on IPv4: an IPv6 socket cannot bind to this address, and
+# urllib3 then goes on to the broker's IPv4 address.
+ANY_IPV4 = "0.0.0.0"
+
+
 class SourceAddressAdapter(HTTPAdapter):
     """Force requests/urllib3 TCP connections to originate from one local IP."""
 
@@ -73,6 +79,8 @@ def configure_requests_session(session: requests.Session, user_id: int | None = 
         adapter = SourceAddressAdapter(source_ip)
         session.mount("http://", adapter)
         session.mount("https://", adapter)
+    elif (broker or "").strip().lower() == "zerodha":
+        session.mount("https://", SourceAddressAdapter(ANY_IPV4))
     return session
 
 

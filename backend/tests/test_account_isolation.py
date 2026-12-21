@@ -68,7 +68,7 @@ class AccountIsolationTests(unittest.TestCase):
         self.assertNotEqual(self.primary.FERNET_KEY, self.secondary.FERNET_KEY)
 
     def test_broker_connections_use_the_owning_account_outbound_ip(self):
-        from networking import SourceAddressAdapter
+        from networking import ANY_IPV4, SourceAddressAdapter
         with patch.dict(os.environ, {"BROKER_OUTBOUND_IP_ADMIN_ZERODHA": "5.9.131.116",
                                      "BROKER_OUTBOUND_IP_ADMIN_KOTAK": "5.9.131.117"}):
             for client, account in ((self.admin, self.primary), (self.admin2, self.secondary)):
@@ -83,8 +83,10 @@ class AccountIsolationTests(unittest.TestCase):
                         adapter = connection.get_adapter("https://")
                         if account is self.primary:
                             self.assertEqual(adapter.source_address, (expected, 0))
-                        else:
+                        elif connection is http:
                             self.assertNotIsInstance(adapter, SourceAddressAdapter)
+                        else:                   # Zerodha without an IP of its own: any IPv4 address of this PC
+                            self.assertEqual(adapter.source_address, (ANY_IPV4, 0))
                         connection.close()
 
     def test_overlapping_broker_ids_read_and_delete_only_own_profile(self):
