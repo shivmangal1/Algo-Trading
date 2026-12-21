@@ -390,6 +390,12 @@ def run_intraday_scan(kite: Any, progress: Callable[..., None] | None = None,
 
     scanned_at = datetime.now()
     signals, events = update_signal_log(now.date(), advised, today_candles, quotes, scanned_at)
+    try:
+        tokens = {NIFTY[0]: NIFTY[1], **{symbol: token for symbol, token, _ in stocks}}
+        price_signals(kite, signals, tokens, instruments, now.date(), pace)
+        save_signal_log(now.date(), signals)
+    except Exception as exc:                                      # the rupee result must not end the scan
+        print(f"[advisory] rupee results skipped: {exc}", flush=True)
     if notify:
         for kind, signal in events:
             notify(alert_text(kind, signal))
@@ -492,9 +498,80 @@ def update_signal_log(day: date, advised: list[dict[str, Any]], today_candles: d
                 signal["move_pct"] = round(move if signal["side"] == "CALL" else -move, 2)
                 signal["r"] = round((price - signal["entry"]) / (signal["entry"] - signal["stop"]), 2)
     log.sort(key=lambda s: (s["at"], s["symbol"]))
+    save_signal_log(day, log, folder)
+    return log, events
+
+
+def save_signal_log(day: date, log: list[dict[str, Any]], folder: Path | None = None) -> None:
+    path = (folder or SIGNAL_DIR) / f"{day.isoformat()}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(log, indent=1), encoding="utf-8")
-    return log, events
+
+
+# ===================================================================== profit / loss in rupees
+
+def _minutes(kite: Any, token: int, start: datetime, end: datetime, pace: dict[str, float]) -> list[dict[str, Any]]:
+    _throttle(pace)
+    return [{**row, "at": row["date"].strftime("%H:%M")} for row in kite.historical_data(token, start, end, "minute")]
+
+
+def option_exit(kite: Any, signal: dict[str, Any], stock_token: int, option_token: int, day: date,
+                pace: dict[str, float]) -> tuple[float, str] | None:
+    """The option's price when the stock touched the signal's stop or target, and that minute ("HH:MM").
+    The log knows only the 15-minute candle of the touch; the stock's 1-minute candles give the minute. The price is
+    the option's close of that minute, or of the next minute it traded in."""
+    end = datetime.combine(day, datetime.strptime(signal["result_at"], "%H:%M").time())
+    level = signal["stop"] if signal["result"] == "STOP" else signal["target"]
+    rises = (signal["side"] == "CALL") == (signal["result"] == "TARGET")      # the stock rose to the level
+    touch = next((row["at"] for row in _minutes(kite, stock_token, end - timedelta(minutes=15), end, pace)
+                  if (row["high"] >= level if rises else row["low"] <= level)), None)
+    if touch is None:
+        return None
+    touch = max(touch, signal["found"])                           # not before the option could be bought
+    start = datetime.combine(day, datetime.strptime(touch, "%H:%M").time())
+    traded = next((row for row in _minutes(kite, option_token, start, datetime.combine(day, time(15, 30)), pace)
+                   if row["at"] >= touch and row["close"] and row.get("volume", 1)), None)
+    return (float(traded["close"]), traded["at"]) if traded else None
+
+
+def price_signals(kite: Any, log: list[dict[str, Any]], tokens: dict[str, int], instruments: list[dict[str, Any]],
+                  day: date, pace: dict[str, float]) -> None:
+    """Add each signal's profit or loss in rupees for ONE lot of its option, before charges: bought at the ask of the
+    signal's scan, and sold when the stock touched the stop or target (worked out once, then kept). While the signal
+    is open: at the option's bid now. `pnl` stays None when a price is missing; the next scan tries again."""
+    option_tokens = {r["tradingsymbol"]: int(r["instrument_token"]) for r in instruments if r.get("instrument_token")}
+    todo = [s for s in log if s.get("option") and s.get("premium") and s.get("lot") and not s.get("exit_at")]
+
+    def book(signal: dict[str, Any], price: float) -> None:
+        signal["exit_premium"] = round(price, 2)
+        signal["pnl"] = round((price - signal["premium"]) * signal["lot"], 2)
+
+    still_open = [s for s in todo if s["result"] == "OPEN"]
+    if still_open:
+        try:
+            quotes = kite.quote([f"NFO:{s['option']}" for s in still_open]) or {}
+        except Exception:
+            quotes = {}
+        for s in still_open:
+            q = quotes.get(f"NFO:{s['option']}") or {}
+            bid = next((float(x["price"]) for x in (q.get("depth") or {}).get("buy", []) if x.get("price")), None)
+            price = bid or float(q.get("last_price") or 0)
+            if price:
+                book(s, price)
+    for s in todo:
+        if s["result"] == "OPEN":
+            continue
+        found = None
+        if s["symbol"] in tokens and s["option"] in option_tokens:
+            try:
+                found = option_exit(kite, s, tokens[s["symbol"]], option_tokens[s["option"]], day, pace)
+            except Exception:
+                found = None
+        if found:
+            book(s, found[0])
+            s["exit_at"] = found[1]
+        else:                                                     # do not leave the open-time figure on a closed one
+            s["exit_premium"] = s["pnl"] = None
 
 
 def alert_text(kind: str, s: dict[str, Any]) -> str:

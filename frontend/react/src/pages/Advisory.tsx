@@ -22,6 +22,9 @@ interface Signal {
   symbol: string; name: string; index: boolean; side: Side; candle: string; at: string; since: string | null; found: string;
   entry: number; stop: number; target: number; risk_pct: number; option: string | null; premium: number | null; lot: number | null;
   result: "OPEN" | "TARGET" | "STOP"; result_at?: string; last: number; move_pct?: number; r?: number; score?: string;
+  exit_premium?: number | null;  // the option's price at the stop / target; its bid at the last scan while open
+  exit_at?: string;
+  pnl?: number | null;           // for one lot, before charges
 }
 interface Result {
   session: string; candle: string | null; entryWindow: boolean; universe: number; checked: number; movers: number;
@@ -34,9 +37,28 @@ interface ScanStatus { running: boolean; stopping: boolean; done: number; total:
 type Show = "ADVISED" | "WATCH" | "ALL";
 type SideFilter = "BOTH" | Side;
 
+const rupees = (value: number) => `${value > 0 ? "+" : value < 0 ? "−" : ""}₹${indianInteger(Math.abs(value))}`;
+const PNL_HELP = "Profit or loss for one lot of the option, before charges: bought at the ask when the signal was found, sold when the stock touched the stop or target. While open: at the bid of the last scan";
+
+/** The signal's profit or loss for one lot; `outcome` adds how it ended, for the table that has no Result column. */
+function PnlCell({ signal, outcome = false }: { signal?: Signal; outcome?: boolean }) {
+  if (!signal) return <td className="numeric muted" title="Not tracked: only signals found from 9:30 am to 2:30 pm are followed">—</td>;
+  const state = signal.result === "TARGET" ? `target ${signal.result_at}` : signal.result === "STOP" ? `stop ${signal.result_at}` : "open";
+  const detail = signal.pnl == null || signal.premium == null || signal.exit_premium == null ? "No option price yet"
+    : `${signal.option}, signal ${signal.at}: ${signal.premium.toFixed(2)} → ${signal.exit_premium.toFixed(2)}${signal.exit_at ? ` at ${signal.exit_at}` : " now"} × ${signal.lot}`;
+  return (
+    <td className={`numeric ${tone(signal.pnl)}`} title={detail}>
+      {signal.pnl == null ? "—" : <strong>{rupees(signal.pnl)}</strong>}
+      {outcome ? <small className="muted adv-name">{signal.at} → {state}</small> : null}
+    </td>
+  );
+}
+
 function SignalLog({ signals }: { signals: Signal[] }) {
   const closed = signals.filter(s => s.result !== "OPEN");
   const wins = closed.filter(s => s.result === "TARGET").length;
+  const priced = signals.filter(s => s.pnl != null);
+  const total = priced.reduce((sum, s) => sum + s.pnl!, 0);
   return (
     <section className="card" aria-label="Today's signals">
       <div className="card-head">
@@ -44,6 +66,7 @@ function SignalLog({ signals }: { signals: Signal[] }) {
           <h2>Today's signals ({signals.length})</h2>
           <p className="muted">Each advised idea with the time it first appeared (9:30 am – 2:30 pm), kept across scans, and how it has done since.
             {closed.length ? ` So far ${wins} of ${closed.length} closed reached the target.` : ""}</p>
+          {priced.length ? <p title={PNL_HELP}>One lot of each{priced.length < signals.length ? ` (${priced.length} of ${signals.length} priced)` : ""}: <strong className={tone(total)}>{rupees(total)}</strong> <span className="muted">before charges, open ones included</span></p> : null}
         </div>
       </div>
       {signals.length ? (
@@ -56,6 +79,7 @@ function SignalLog({ signals }: { signals: Signal[] }) {
                 <th className="numeric">Entry</th><th className="numeric">Stop</th><th className="numeric">Target</th>
                 <th title="ATM option of the nearest expiry and its ask at the signal">Option</th>
                 <th>Result</th><th className="numeric" title="In the trade's direction">Move</th><th className="numeric" title="Result in units of the risk (entry to stop)">R</th>
+                <th className="numeric" title={PNL_HELP}>P/L ₹</th>
               </tr>
             </thead>
             <tbody>
@@ -73,6 +97,7 @@ function SignalLog({ signals }: { signals: Signal[] }) {
                     : <span className="badge">Open · {marketNumber(s.last)}</span>}</td>
                   <td className={`numeric ${tone(s.move_pct)}`}>{s.move_pct == null ? "—" : signedPercent(s.move_pct)}</td>
                   <td className={`numeric ${tone(s.r)}`}>{s.r == null ? "—" : `${s.r > 0 ? "+" : ""}${s.r.toFixed(1)}`}</td>
+                  <PnlCell signal={s} />
                 </tr>
               ))}
             </tbody>
@@ -205,6 +230,7 @@ export function AdvisoryPage() {
         && (!text || m.symbol.includes(text) || m.name.toUpperCase().includes(text));
     });
   }, [stocks, show, sideFilter, query]);
+  const signalOf = (m: Match) => result?.signals?.find(s => s.symbol === m.symbol && s.side === m.side);
   const count = (which: Show) => stocks.filter(m => (which === "ALL" || m.sides[m.side].status === which)
     && (sideFilter === "BOTH" || m.side === sideFilter)).length;
   const percent = status?.total ? Math.round((status.done / status.total) * 100) : 0;
@@ -319,6 +345,7 @@ export function AdvisoryPage() {
                   <th className="numeric" title="2x the risk">Target</th>
                   <th title="ATM option of the nearest expiry; premium = best ask">Option</th>
                   <th className="numeric" title="Premium x lot size">₹ / lot</th>
+                  <th className="numeric" title={PNL_HELP}>P/L ₹</th>
                 </tr>
               </thead>
               <tbody>
@@ -348,11 +375,12 @@ export function AdvisoryPage() {
                         <td className="numeric">{marketNumber(s.target)}</td>
                         <td>{m.option ? <span title={`Expiry ${m.option.expiry}, lot ${m.option.lot}`}>{m.option.symbol}{m.option.premium ? <small className="muted"> @ {m.option.premium.toFixed(2)}</small> : null}</span> : <span className="muted">—</span>}</td>
                         <td className="numeric">{m.option?.cost ? `₹${indianInteger(m.option.cost)}` : "—"}</td>
+                        <PnlCell signal={signalOf(m)} outcome />
                       </tr>
                       {expanded ? (
                         <tr className="adv-detail">
                           <td />
-                          <td colSpan={12}>
+                          <td colSpan={13}>
                             <div className="adv-detail-grid">
                               {(["CALL", "PUT"] as Side[]).map(side => (
                                 <div key={side}>
@@ -367,7 +395,7 @@ export function AdvisoryPage() {
                     </Fragment>
                   );
                 }) : (
-                  <tr><td colSpan={13} className="muted" style={{ textAlign: "center", padding: 28 }}>
+                  <tr><td colSpan={14} className="muted" style={{ textAlign: "center", padding: 28 }}>
                     {show === "ADVISED" ? "No stock passes every condition on this candle. Look at Watch for the nearest ones." : "No stock matches this filter."}
                   </td></tr>
                 )}

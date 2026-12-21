@@ -179,5 +179,53 @@ class SignalLogTests(unittest.TestCase):
             self.assertIn(part, text)
 
 
+class RupeeResultTests(unittest.TestCase):
+    DAY = datetime(2026, 12, 17).date()
+
+    def signal(self, **changes):
+        return {"symbol": "ABC", "side": "PUT", "found": "11:01", "entry": 100.0, "stop": 101.0, "target": 98.0,
+                "option": "ABC26DEC100PE", "premium": 4.0, "lot": 500, "result": "OPEN", **changes}
+
+    def kite(self, stock=(), option=(), quote=None):
+        class Kite:
+            calls = 0
+
+            def historical_data(self, token, start, end, interval):
+                Kite.calls += 1
+                rows = stock if token == 1 else option
+                return [{"date": datetime(2026, 12, 17, *hm), "high": h, "low": l, "close": c, "volume": v}
+                        for hm, h, l, c, v in rows]
+
+            def quote(self, keys):
+                return quote or {}
+        return Kite()
+
+    def price(self, kite, signal):
+        sc.price_signals(kite, [signal], {"ABC": 1}, [{"tradingsymbol": "ABC26DEC100PE", "instrument_token": 2}], self.DAY, {})
+        return signal
+
+    def test_open_signal_uses_the_bid(self):
+        quote = {"NFO:ABC26DEC100PE": {"last_price": 5.0, "depth": {"buy": [{"price": 4.6}]}}}
+        s = self.price(self.kite(quote=quote), self.signal())
+        self.assertEqual((s["exit_premium"], s["pnl"], "exit_at" in s), (4.6, 300.0, False))
+
+    def test_put_target_uses_the_option_price_of_the_touch_minute_once(self):
+        kite = self.kite(stock=[((11, 16), 99.5, 98.4, 98.5, 9), ((11, 17), 98.5, 97.9, 98.0, 9)],
+                         option=[((11, 16), 5, 5, 5.0, 9), ((11, 17), 6, 6, 6.0, 0), ((11, 18), 6, 6, 5.8, 9)])
+        s = self.price(kite, self.signal(result="TARGET", result_at="11:30"))
+        self.assertEqual((s["exit_at"], s["exit_premium"], s["pnl"]), ("11:18", 5.8, 900.0))   # 11:17 had no trade
+        self.price(kite, s)
+        self.assertEqual(kite.calls, 2)                                # already priced: not fetched again
+
+    def test_put_stop_is_a_loss(self):
+        kite = self.kite(stock=[((11, 20), 101.2, 100, 101, 9)], option=[((11, 20), 3, 3, 3.0, 9)])
+        s = self.price(kite, self.signal(result="STOP", result_at="11:30"))
+        self.assertEqual(s["pnl"], -500.0)
+
+    def test_closed_without_an_option_price_drops_the_open_figure(self):
+        s = self.price(self.kite(), self.signal(result="STOP", result_at="11:30", pnl=300.0, exit_premium=4.6))
+        self.assertIsNone(s["pnl"])
+
+
 if __name__ == "__main__":
     unittest.main()
