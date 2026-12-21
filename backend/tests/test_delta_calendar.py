@@ -123,7 +123,7 @@ class SessionTests(unittest.TestCase):
         self.bot.watch()
         state = self.saved()
         self.assertEqual([(leg["kind"], leg["side"], leg["expiry"]) for leg in state["legs"]], [("CE", -1, "2026-12-29")])
-        self.assertEqual((state["kept"], state["far_expiry"]), ("CE", "2026-12-29"))
+        self.assertEqual((state["legs"][0]["kept"], state["expiry"], state["far_expiry"]), (True, "", ""))
         self.assertEqual(self.ledger().count("CALL_STOP"), 5)
 
     def test_a_rise_stops_the_bought_put_and_keeps_only_the_far_sold_put(self):
@@ -133,18 +133,82 @@ class SessionTests(unittest.TestCase):
         self.assertEqual([(leg.kind, leg.side, leg.expiry) for leg in self.bot.state.legs], [("PE", -1, "2026-12-29")])
         self.assertEqual(self.ledger().count("PUT_STOP"), 5)
 
-    def test_the_kept_option_has_no_stop_and_closes_on_its_own_expiry(self):
+    def test_the_monday_before_the_expiry(self):
+        self.assertEqual(dc.kept_exit_day(date(2026, 12, 29)), date(2026, 12, 28))
+        self.assertEqual(dc.kept_exit_day(date(2026, 12, 28)), date(2026, 12, 28))
+
+    def test_the_kept_option_is_bought_back_35_percent_above_its_entry(self):
         self.bot.open_position(SPOT)
         self.kite.forward -= 500
         self.bot.watch()
-        self.kite.forward += 1500                                  # far against the kept call
+        leg = self.bot.state.legs[0]
+        self.assertEqual(leg.stop, round(leg.entry * 1.35, 2))
+        self.bot.watch()
+        self.assertEqual(len(self.bot.state.legs), 1)
+        self.kite.forward += 1000
+        self.bot.watch()
+        self.assertEqual(self.bot.state.legs, [])
+        self.assertIn("KEPT_STOP", self.ledger())
+
+    def test_the_kept_option_without_a_stop_closes_on_the_monday_before_its_expiry(self):
+        self.bot.open_position(SPOT)
+        self.kite.forward -= 500
+        self.bot.watch()
         self.kite.now = datetime(2026, 12, 22, 15, 20)             # the near expiry does not matter any more
         self.bot.watch()
         self.assertEqual(len(self.bot.state.legs), 1)
-        self.kite.now = datetime(2026, 12, 29, 15, 16)
+        self.kite.now = datetime(2026, 12, 28, 12, 59)
         self.bot.watch()
-        self.assertEqual((self.bot.state.legs, self.bot.state.kept), ([], ""))
-        self.assertIn("KEPT_EXPIRY", self.ledger())
+        self.assertEqual(len(self.bot.state.legs), 1)
+        self.kite.now = datetime(2026, 12, 28, 13, 0)
+        self.bot.watch()
+        self.assertEqual(self.bot.state.legs, [])
+        self.assertIn("KEPT_MONDAY", self.ledger())
+
+    def test_a_kept_option_does_not_block_the_next_set_and_each_ends_on_its_own(self):
+        self.bot.open_position(SPOT)
+        self.kite.forward -= 500
+        self.bot.watch()
+        kept = self.bot.state.legs[0]
+        self.bot.next_try = 0.0
+        self.assertTrue(self.bot.state.last_near == "2026-12-22" and not self.bot.entry_due())    # same week: no re-entry
+        self.kite.now, self.bot.next_try = datetime(2026, 12, 21, 9, 50), 0.0
+        self.assertTrue(self.bot.entry_due())
+        self.bot.open_position(SPOT - 500)
+        self.assertFalse(self.bot.entry_due())
+        self.assertEqual(len(self.bot.state.set_legs()), 6)
+        self.assertEqual((self.bot.state.expiry, self.bot.state.far_expiry), ("2026-12-29", "2027-01-05"))
+        self.assertIn(kept, self.bot.state.legs)
+        reloaded = dc.State.load(self.bot.state_path)
+        self.assertEqual((len(reloaded.legs), len(reloaded.set_legs())), (7, 6))
+        self.kite.forward -= 500                                   # the new set stops too: both sold calls stay
+        self.bot.watch()
+        self.assertEqual([(leg.kind, leg.expiry, leg.cycle) for leg in self.bot.state.legs],
+                         [("CE", "2026-12-29", "2026-12-14#1"), ("CE", "2027-01-05", "2026-12-21#2")])
+        self.kite.now = datetime(2026, 12, 28, 15, 16)
+        self.bot.watch()
+        self.assertEqual([leg.expiry for leg in self.bot.state.legs], ["2027-01-05"])
+        self.assertRegex(self.ledger(), "2026-12-14#1,CLOSE,KEPT_MONDAY")
+
+    def test_closing_by_hand_closes_the_set_and_the_kept_options(self):
+        self.bot.open_position(SPOT)
+        self.kite.forward -= 500
+        self.bot.watch()
+        self.kite.now = datetime(2026, 12, 21, 9, 50)
+        self.bot.open_position(SPOT - 500)
+        self.bot.close_legs({}, "CLOSED_BY_HAND")
+        self.assertEqual((self.bot.state.legs, self.bot.state.expiry), ([], ""))
+
+    def test_an_account_saved_with_the_old_kept_field_is_read(self):
+        self.bot.open_position(SPOT)
+        old = self.saved()
+        old.pop("last_near")
+        old.update(kept="CE", legs=[{k: v for k, v in old["legs"][2].items() if k not in ("kept", "cycle", "stop", "exit_day")}])
+        self.bot.state_path.write_text(json.dumps(old), encoding="utf-8")
+        state = dc.State.load(self.bot.state_path)
+        self.assertEqual((state.legs[0].kept, state.legs[0].cycle, state.set_legs(), state.expiry, state.last_near),
+                         (True, "2026-12-14#1", [], "", "2026-12-22"))
+        self.assertEqual((state.legs[0].stop, state.legs[0].exit_day), (dc.kept_stop(state.legs[0].entry), "2026-12-28"))
 
     def test_without_a_stop_all_six_close_on_the_near_expiry_and_the_next_position_opens(self):
         self.bot.open_position(SPOT)

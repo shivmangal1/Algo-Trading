@@ -74,8 +74,9 @@ function nextStep(id: BotId, data: BotData | undefined): string {
   }
   if (id === "delta-calendar") {
     if (!state?.legs.length) return "Opens the next calendar as soon as it runs in market hours";
-    return state.kept ? `Holding only the far sold ${state.kept === "CE" ? "call" : "put"} until ${dayLabel(parseIst(state.far_expiry || ""))}`
-      : `Holding the ${dayLabel(parseIst(state.expiry || ""))} calendar · stops: bought call 200, bought put 180`;
+    const kept = state.legs.filter(leg => leg.kept).length;
+    if (kept === state.legs.length) return `Holding ${kept} kept far option${kept > 1 ? "s" : ""} · opens the set for the next weekly expiry in market hours`;
+    return `Holding the ${dayLabel(parseIst(state.expiry || ""))} calendar${kept ? ` and ${kept} kept option${kept > 1 ? "s" : ""}` : ""} · stops: bought call 200, bought put 180`;
   }
   if (id === "blaze-butterfly") {
     return state?.legs.length ? `Holding the ${dayLabel(parseIst(state.expiry || ""))} butterfly · exits at ±1% (${signedMoney(state.target || 0)}) or 3:16 pm the day before expiry`
@@ -484,12 +485,18 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
       const open = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
       const net = state?.net_points || 0;
       const bought = (kind: string) => marketNumber(legs.find(leg => leg.side > 0 && leg.kind === kind)?.last);
-      if (state?.kept) {
-        headline = <>Holding only <b>{prettySymbol(legs[0].symbol)}</b>, sold at {marketNumber(legs[0].entry)}. Open P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>.</>;
-        body = <>The bought {state.kept === "CE" ? "call" : "put"} hit its stop-loss, so the other five legs were closed. This option has no stop-loss and is held to <b>{dayLabel(parseIst(state.far_expiry || ""))}</b>, 3:16 pm.</>;
+      const kept = legs.filter(leg => leg.kept);
+      const keptNote = kept.length ? (
+        <>Kept from earlier sets after a stop: {kept.map((leg, index) => (
+          <span key={leg.symbol + leg.cycle}>{index ? ", " : ""}<b>{prettySymbol(leg.symbol)}</b> sold at {marketNumber(leg.entry)}, stop-loss {marketNumber(leg.stop)} (+35%), else closed {dayLabel(parseIst(leg.exit_day || leg.expiry))} 1:00 pm</span>
+        ))}.</>
+      ) : null;
+      if (kept.length === legs.length) {
+        headline = <>No six-leg set open, only kept options. Open P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>.</>;
+        body = <>{keptNote} The set for the next weekly expiry opens beside {kept.length > 1 ? "them" : "it"} in market hours.</>;
       } else {
         headline = <>Holding the <b>{dayLabel(parseIst(state?.expiry || ""))}</b> / <b>{dayLabel(parseIst(state?.far_expiry || ""))}</b> calendar. Open P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>.</>;
-        body = <>Opened for a net {net >= 0 ? "credit" : "debit"} of {marketNumber(Math.abs(net))} points. Bought call {bought("CE")} (stop 200), bought put {bought("PE")} (stop 180). With no stop it closes on the near expiry at 3:16 pm.</>;
+        body = <>Opened for a net {net >= 0 ? "credit" : "debit"} of {marketNumber(Math.abs(net))} points. Bought call {bought("CE")} (stop 200), bought put {bought("PE")} (stop 180). With no stop it closes on the near expiry at 3:16 pm. {keptNote}</>;
       }
     } else {
       headline = <>No position. It opens the next calendar as soon as it runs in market hours.</>;
@@ -633,11 +640,28 @@ function AnalyzeButton({ legs, title }: { legs: Leg[]; title: string }) {
   );
 }
 
+interface PositionGroup { name: string; rows: Leg[]; tag?: "New" | "Old"; note?: string }
+
+/** Delta Calendar legs by the set they were opened with ("2026-12-21#2"): the open set first, then the kept options, newest first. */
+function setGroups(legs: Leg[]): PositionGroup[] {
+  const setNumber = (leg: Leg) => Number(leg.cycle?.split("#")[1] || 0);
+  const keys = [...new Set(legs.map(leg => `${leg.kept ? 1 : 0}|${leg.cycle}`))];
+  return keys.map(key => legs.filter(leg => `${leg.kept ? 1 : 0}|${leg.cycle}` === key))
+    .sort((a, b) => Number(!!a[0].kept) - Number(!!b[0].kept) || setNumber(b[0]) - setNumber(a[0]))
+    .map(rows => {
+      const expiries = [...new Set(rows.map(leg => leg.expiry))].sort().map(day => dayLabel(parseIst(day))).join(" / ");
+      return {
+        name: `Set ${setNumber(rows[0])}`, rows, tag: rows[0].kept ? "Old" as const : "New" as const,
+        note: `${rows[0].kept ? "kept after a stop · " : ""}opened ${timeLabel(parseIst(rows[0].opened))} · expiry ${expiries}`,
+      };
+    });
+}
+
 function Positions({ legs, live, title }: { legs: Leg[]; live?: Live | null; title: string }) {
-  const groups: [string, Leg[]][] = [
-    ["Stocks", legs.filter(leg => leg.kind === "EQ")],
-    ["Futures", legs.filter(leg => leg.kind === "FUT")],
-    ["Options", legs.filter(leg => leg.kind !== "FUT" && leg.kind !== "EQ")],
+  const groups: PositionGroup[] = legs.length && legs.every(leg => leg.cycle) ? setGroups(legs) : [
+    { name: "Stocks", rows: legs.filter(leg => leg.kind === "EQ") },
+    { name: "Futures", rows: legs.filter(leg => leg.kind === "FUT") },
+    { name: "Options", rows: legs.filter(leg => leg.kind !== "FUT" && leg.kind !== "EQ") },
   ];
   const stocks = legs.length > 0 && legs.every(leg => leg.kind === "EQ");
   return (
@@ -649,18 +673,18 @@ function Positions({ legs, live, title }: { legs: Leg[]; live?: Live | null; tit
         <div className="table-wrap">
           <table className="data pb-table">
             <thead><tr><th>Position</th><th>Action</th><th className="numeric">Size</th><th className="numeric">Entry</th><th className="numeric">Now</th><th className="numeric">P&amp;L</th></tr></thead>
-            {groups.filter(([, rows]) => rows.length).map(([name, rows]) => {
+            {groups.filter(group => group.rows.length).map(({ name, rows, tag, note }) => {
               const total = rows.reduce((sum, leg) => sum + legPnl(leg), 0);
               return (
-                <tbody key={name}>
-                  <tr className="pb-group"><td colSpan={5}>{name}</td><td className={`numeric ${pnlTone(total)}`}>{signedMoney(total)}</td></tr>
+                <tbody key={name} className={tag ? `pb-set ${tag.toLowerCase()}` : undefined}>
+                  <tr className="pb-group"><td colSpan={5}>{tag ? <span className={`badge ${tag === "New" ? "accent" : "warn"}`}>{tag}</span> : null}{name}{note ? <small>{note}</small> : null}</td><td className={`numeric ${pnlTone(total)}`}>{signedMoney(total)}</td></tr>
                   {rows.map(leg => (
-                    <tr key={leg.symbol + leg.role}>
+                    <tr key={leg.symbol + leg.role + leg.opened}>
                       <td>
                         {leg.kind === "EQ" ? (
                           <><span className="pb-leg">{leg.symbol}</span><small className="muted"> since {dayLabel(parseIst(leg.opened))}{leg.exit_level ? ` · exit below ${marketNumber(leg.exit_level)}` : ""}</small></>
                         ) : (
-                          <><span className="pb-leg">{prettySymbol(leg.symbol)}</span><small className="muted"> {leg.symbol}</small></>
+                          <><span className="pb-leg">{prettySymbol(leg.symbol)}</span><small className="muted"> {leg.symbol}{leg.kept ? ` · SL ${marketNumber(leg.stop)} · exit ${dayLabel(parseIst(leg.exit_day || leg.expiry))} 1 pm` : ""}</small></>
                         )}
                       </td>
                       <td><span className={`badge ${leg.side > 0 ? "buy" : "sell"}`}>{leg.side > 0 ? "Bought" : "Sold"}</span></td>

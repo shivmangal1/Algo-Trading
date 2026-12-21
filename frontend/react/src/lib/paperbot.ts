@@ -28,6 +28,7 @@ export const isAlphaBot = (id: BotId) => id === "alpha-green";
 
 export interface Leg {
   role: string; symbol: string; kind: string; strike: number | null; expiry: string; side: number; qty: number; entry: number; opened: string; last: number;
+  kept?: boolean; cycle?: string; stop?: number; exit_day?: string;                       // Delta Calendar: left alone after its set was stopped
   ema50?: number; exit_level?: number; entry_note?: string; prev_close?: number;    // equity positions (ALPHA green)
 }
 export interface Cycle { cycle_id: string; start: string; expiry: string; direction: string; spot: number; ema: number; future_entry: number; sold_premium: number; stop: number; stop_hit: string; notes: string[] }
@@ -48,8 +49,8 @@ export interface BotState {
   // Blaze Butterfly (stop/target here are rupees of open P&L)
   expiry?: string; shift?: number; deployed?: number; net_points?: number; trades?: number; last_entry_day?: string;
   last_plan?: { time: string; spot: number; vix: number; ok: boolean; expiry: string; atm: number | null; shift: number | null; deployed: number | null; tried: string[]; checks: [string, boolean][] };
-  // Delta Calendar (shares the butterfly's fields; kept = only this side's far sold option is left after a stop)
-  far_expiry?: string; entry_delta?: number; kept?: "" | "CE" | "PE";
+  // Delta Calendar (shares the butterfly's fields; expiry and far_expiry are empty when only kept options are open)
+  far_expiry?: string; entry_delta?: number;
   // OM (stop/target here are spread values in points; side and last_signal are shared with NIFTY intraday)
   credit?: number; last_close_check?: string;
   // Straddle Trend (expiry, deployed, net_points and trades are shared with the butterfly)
@@ -225,23 +226,24 @@ const PROFILES: Record<Exclude<BotId, "straddle-trend-live" | "weekly-earning-li
     name: "Delta Calendar (NIFTY)", short: "Delta Calendar", style: "Weekly · calendar picked by delta", capital: 300000, folder: "delta_calendar",
     mark: "Δ", instruments: ["NIFTY"], market: "NIFTY", direction: "Neutral", kind: "6 options over two expiries, strikes by delta", cadence: "Any day, held to expiry",
     backtestNote: "a backtest on NSE end-of-day option prices (Jul 2024 – Dec 2026, one lot of each leg) with ₹40 an order, STT and 0.5 point slippage per option; exits only checked at each day's close",
-    summary: "Opens your six-leg NIFTY calendar with strikes picked by delta. A stop on the bought call (200) or put (180) leaves only that side's far sold option, held to expiry.",
-    description: "It rebuilds the same position from deltas instead of fixed strikes. On next week's expiry it buys a 0.77 call and a 0.70 put and sells a 0.44 call and a 0.56 put; on the expiry after that it sells a 0.37 call and a 0.53 put. The only stops are on the two bought options: the call at 200, the put at 180. When one is hit, everything closes except the far sold option of the same side, which is held to its expiry. With no stop, all six legs are held to the near expiry and the next position is opened.",
+    summary: "Opens your six-leg NIFTY calendar with strikes picked by delta. A stop on the bought call (200) or put (180) leaves that side's far sold option, with a 35% stop-loss, and next week's set opens beside it.",
+    description: "It rebuilds the same position from deltas instead of fixed strikes. On next week's expiry it buys a 0.77 call and a 0.70 put and sells a 0.44 call and a 0.56 put; on the expiry after that it sells a 0.37 call and a 0.53 put. The stops of the set are on the two bought options: the call at 200, the put at 180. When one is hit, everything closes except the far sold option of the same side, which gets a stop-loss 35% above its sold price and is otherwise closed at 1:00 pm on the Monday before its expiry. With no stop, all six legs are held to the near expiry. A new set is opened for each weekly expiry, also while kept options are still open.",
     builtFor: { title: "Weeks that stay near the entry level", points: ["NIFTY holds close to the sold strikes", "Falling or steady volatility", "Time decay on the four sold options"] },
     struggles: { title: "Any strong move", points: ["A fall of 2% or more in the first days", "A fast rally past the sold calls", "A jump in volatility"] },
     risks: [
-      "Backtest Jul 2024 – Dec 2026: −₹1,96,646 on ₹3 lakh over 67 trades, with a worst drop of ₹2,44,526. 49% of trades won; the average loss was 1.4× the average win.",
-      "The option kept after a stop is a naked short with no stop-loss. Its loss has no limit if NIFTY turns back: the worst one lost ₹44,464.",
-      "The stops sit on the bought options, but the far sold option on the other side loses at the same time. The worst trade lost ₹64,598.",
+      "Backtest Jul 2024 – Dec 2026: −₹1,57,041 on ₹3 lakh over 124 trades, with a worst drop of ₹3,27,239, more than the whole account. 50% of trades won; the average loss was 1.2× the average win.",
+      "The option kept after a stop is a naked short. A gap can fill far beyond its 35% stop-loss: the worst one lost ₹29,264.",
+      "Up to three kept options were open beside a new set in the backtest. That needs more margin than the ₹3 lakh account has; the paper bot does not block it.",
+      "The stops sit on the bought options, but the far sold option on the other side loses at the same time. The worst trade lost ₹84,509.",
     ],
     steps: [
-      "Any trading day from 9:20 am, when nothing is open. Near expiry: next week's. Far expiry: the one after it.",
+      "Any trading day from 9:20 am, when no six-leg set is open and next week's expiry has not had one yet. Kept options do not block it. Near expiry: next week's. Far expiry: the one after it.",
       "Near expiry: BUY call 0.77 delta, SELL call 0.44, BUY put −0.70, SELL put −0.56. Far expiry: SELL call 0.37, SELL put −0.53. One lot each.",
       "No trade if any strike is more than 0.06 away from its delta, or a bought option already costs no more than its stop.",
       "Call stop: the bought call trades at 200 or less → close everything except the far sold call.",
       "Put stop: the bought put trades at 180 or less → close everything except the far sold put.",
-      "The kept option has no stop-loss. It is closed at 3:16 pm on its own expiry day.",
-      "No stop hit: all six legs close at 3:16 pm on the near expiry day. After either ending, the next position opens by the same rules.",
+      "The kept option is bought back 35% above the price it was sold at, else closed at 1:00 pm on the Monday before its expiry.",
+      "No stop hit: all six legs close at 3:16 pm on the near expiry day. After either ending, the set for the next weekly expiry opens by the same rules.",
     ],
   },
   "straddle-trend": {
