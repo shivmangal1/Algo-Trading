@@ -59,6 +59,11 @@ function nextStep(id: BotId, data: BotData | undefined): string {
     return leg ? `Holding bought ${prettySymbol(leg.symbol)} · stop a close across ${marketNumber(state?.level)} · target NIFTY ${marketNumber(state?.target)}`
       : `Checks every 5-minute candle 9:20 am – 2:45 pm · ${state?.trades_today || 0}/2 trades today`;
   }
+  if (id === "advisory-trader") {
+    const held = state?.legs.length || 0;
+    return held ? `Holding ${held} option${held > 1 ? "s" : ""} · sold at each signal's stop or target, or at 3:15 pm`
+      : `Buys new Advisory signals 9:30 am – 2:30 pm · ${state?.trades_today || 0} trades today`;
+  }
   if (id === "om") {
     return state?.legs.length ? `Holding a ${state.side === "BULL" ? "bull put" : "bear call"} spread · target ${marketNumber(state.target)} / stop ${marketNumber(state.stop)} on its value`
       : `Next trend check ${dayLabel(nextMonday(), true)} 3:15 pm`;
@@ -377,6 +382,34 @@ function RightNow({ id, data }: { id: BotId; data: BotData }) {
         ) : null}
       </>
     );
+  } else if (id === "advisory-trader") {
+    const legs = state?.legs || [];
+    const seen = Object.values(state?.signals || {}).sort((a, b) => b.at.localeCompare(a.at));
+    const open = legs.reduce((sum, leg) => sum + legPnl(leg), 0);
+    headline = legs.length
+      ? <>Holding <b>{legs.length}</b> option{legs.length > 1 ? "s" : ""} from Advisory signals. Open P&amp;L <b className={pnlTone(open)}>{signedMoney(open)}</b>.</>
+      : <>No position. It buys the next new signal from the <a href="#/advisory">Advisory page</a>.</>;
+    body = <>Each option is sold when its stock touches the signal's stop or target, or at 3:15 pm. Signals come after every 15-minute candle, 9:30 am – 2:30 pm; the Advisory auto-scan must be on.</>;
+    if (seen.length) {
+      const words: Record<string, string> = { BOUGHT: "Open", SKIPPED: "Skipped", SIGNAL_TARGET: "Target", SIGNAL_STOP: "Stop", SQUARE_OFF: "3:15 pm exit", CLOSED_BY_HAND: "Closed by hand" };
+      meter = (
+        <div className="table-wrap">
+          <table className="data pb-table" aria-label="Signals of the last session">
+            <thead><tr><th>Signal</th><th>Stock</th><th>Side</th><th>Result</th><th className="numeric">P&amp;L</th><th>Details</th></tr></thead>
+            <tbody>
+              {seen.map(s => (
+                <tr key={s.symbol + s.side}>
+                  <td>{s.at}</td><td><strong>{s.symbol}</strong></td>
+                  <td><span className={`badge ${s.side === "CALL" ? "buy" : "sell"}`}>{s.side === "CALL" ? "Call" : "Put"}</span></td>
+                  <td>{words[s.status] || s.status}</td>
+                  <td className={`numeric ${pnlTone(s.pnl)}`}>{s.pnl == null ? "—" : signedMoney(s.pnl)}</td><td className="muted">{s.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
   } else if (id === "om") {
     const legs = state?.legs || [];
     const signal = state?.last_signal as unknown as {
@@ -630,7 +663,7 @@ function analyzerRows(legs: Leg[]): BookRow[] {
 /** Opens the payoff analyzer (the Books page's) on a bot's futures and options. Nothing for a stocks-only bot. */
 function AnalyzeButton({ legs, title }: { legs: Leg[]; title: string }) {
   const { openDialog } = useStore();
-  const rows = analyzerRows(legs);
+  const rows = legs.some(leg => leg.stock) ? [] : analyzerRows(legs);      // the payoff chart is for one NIFTY price axis
   if (!rows.length) return null;
   return (
     <button type="button" className="btn sm ghost pa-analyze" title="Payoff, breakevens and Greeks for these positions"
@@ -684,11 +717,11 @@ function Positions({ legs, live, title }: { legs: Leg[]; live?: Live | null; tit
                         {leg.kind === "EQ" ? (
                           <><span className="pb-leg">{leg.symbol}</span><small className="muted"> since {dayLabel(parseIst(leg.opened))}{leg.exit_level ? ` · exit below ${marketNumber(leg.exit_level)}` : ""}</small></>
                         ) : (
-                          <><span className="pb-leg">{prettySymbol(leg.symbol)}</span><small className="muted"> {leg.symbol}{leg.kept ? ` · SL ${marketNumber(leg.stop)} · exit ${dayLabel(parseIst(leg.exit_day || leg.expiry))} 1 pm` : ""}</small></>
+                          <><span className="pb-leg">{prettySymbol(leg.symbol)}</span><small className="muted"> {leg.symbol}{leg.kept ? ` · SL ${marketNumber(leg.stop)} · exit ${dayLabel(parseIst(leg.exit_day || leg.expiry))} 1 pm` : ""}{leg.stock ? ` · ${leg.stock} ${marketNumber(leg.stock_last)} · SL ${marketNumber(leg.stop)} · target ${marketNumber(leg.target)}` : ""}</small></>
                         )}
                       </td>
                       <td><span className={`badge ${leg.side > 0 ? "buy" : "sell"}`}>{leg.side > 0 ? "Bought" : "Sold"}</span></td>
-                      <td className="numeric">{leg.kind === "EQ" ? `${leg.qty} shares` : lots(leg.qty)}</td>
+                      <td className="numeric">{leg.kind === "EQ" ? `${leg.qty} shares` : leg.stock ? `1 lot (${leg.qty})` : lots(leg.qty)}</td>
                       <td className="numeric">{marketNumber(leg.entry)}</td>
                       <td className="numeric">{marketNumber(leg.last)}</td>
                       <td className={`numeric ${pnlTone(legPnl(leg))}`}>{signedMoney(legPnl(leg))}</td>
@@ -1276,7 +1309,7 @@ function Activity({ data }: { data: BotData }) {
                   ) : (
                     <li key={index}>
                       <span className={`badge ${row.side === "BUY" ? "buy" : "sell"}`}>{row.side === "BUY" ? "Buy" : "Sell"}</span>
-                      {" "}{lots(row.qty)} {prettySymbol(row.symbol)} @ {marketNumber(row.price)}
+                      {" "}{/^NIFTY\d/.test(row.symbol) ? lots(row.qty) : `${row.qty} ×`} {prettySymbol(row.symbol)} @ {marketNumber(row.price)}
                       {row.action === "CLOSE" ? <span className={pnlTone(row.realized_pnl)}> · {signedMoney(row.realized_pnl)}</span> : null}
                     </li>
                   ))}
@@ -1520,7 +1553,7 @@ const FAMILIES: Record<Family, { label: string; filter: string }> = {
 };
 const FAMILY: Record<BotId, Family> = {
   trishul: "futures", "future-rollover": "futures", "alpha-green": "swing",
-  "nifty-intraday": "intraday", "gann-buying": "intraday",
+  "nifty-intraday": "intraday", "gann-buying": "intraday", "advisory-trader": "intraday",
   "blaze-butterfly": "options", om: "options", "delta-calendar": "options", "straddle-trend": "options",
   "straddle-trend-live": "options", "weekly-earning": "options", "weekly-earning-live": "options",
 };
@@ -1609,6 +1642,11 @@ const RUN_NOTES: Partial<Record<BotId, { running: string; flat: string; stopped:
     flat: "Start it to watch today's 5-minute candles for a GANN level setup.",
     stopped: "Nothing watches the stop-loss, the target or the 3:15 pm square-off until it runs again.",
   },
+};
+RUN_NOTES["advisory-trader"] = {
+  running: "Buys each new Advisory signal; checks every stock's stop and target every few seconds; square-off at 3:15 pm.",
+  flat: "Start it before 9:30 am to trade today's Advisory signals. The Advisory auto-scan must be on.",
+  stopped: "Nothing watches the stops, the targets or the 3:15 pm square-off until it runs again.",
 };
 RUN_NOTES["straddle-trend-live"] = RUN_NOTES["straddle-trend"];
 RUN_NOTES["weekly-earning"] = {
@@ -1935,6 +1973,7 @@ const SHAPES: Record<BotId, { good: number[]; bad: number[] }> = {
   "straddle-trend-live": { good: [50, 52, 49, 51, 48, 50, 47, 49, 46, 48, 45, 47, 44], bad: [50, 46, 52, 40, 54, 36, 30, 46, 28, 44, 22, 40, 30] },
   "weekly-earning": { good: [50, 49, 51, 50, 48, 50, 49, 51, 50, 49, 50, 48, 50], bad: [50, 48, 44, 38, 30, 22, 16, 20, 26, 22, 18, 14, 12] },
   "weekly-earning-live": { good: [50, 49, 51, 50, 48, 50, 49, 51, 50, 49, 50, 48, 50], bad: [50, 48, 44, 38, 30, 22, 16, 20, 26, 22, 18, 14, 12] },
+  "advisory-trader": { good: [40, 38, 41, 45, 44, 50, 55, 54, 60, 66, 65, 72, 78], bad: [46, 52, 45, 53, 44, 51, 43, 52, 45, 50, 42, 49, 44] },
   "gann-buying": { good: [34, 30, 28, 33, 32, 38, 44, 50, 56, 61, 66, 70, 74], bad: [44, 40, 47, 42, 48, 41, 47, 42, 49, 43, 48, 42, 46] },
 };
 

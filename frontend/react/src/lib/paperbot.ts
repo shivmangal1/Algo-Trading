@@ -1,7 +1,7 @@
 // Paper-trading bots: data shapes and plain-language helpers for the Paper bots page.
 import { marketSession } from "./format";
 
-export type BotId = "trishul" | "future-rollover" | "alpha-green" | "nifty-intraday" | "blaze-butterfly" | "om" | "gann-buying" | "delta-calendar" | "straddle-trend" | "straddle-trend-live" | "weekly-earning" | "weekly-earning-live";
+export type BotId = "trishul" | "future-rollover" | "alpha-green" | "nifty-intraday" | "blaze-butterfly" | "om" | "gann-buying" | "delta-calendar" | "straddle-trend" | "straddle-trend-live" | "weekly-earning" | "weekly-earning-live" | "advisory-trader";
 /** Bots started by hand: no 9:00 auto-start task. */
 export const MANUAL_BOTS: BotId[] = ["nifty-intraday", "blaze-butterfly", "om", "delta-calendar", "straddle-trend-live", "weekly-earning-live"];
 /** Accounts that trade REAL money (real broker orders), not virtual money. */
@@ -29,6 +29,7 @@ export const isAlphaBot = (id: BotId) => id === "alpha-green";
 export interface Leg {
   role: string; symbol: string; kind: string; strike: number | null; expiry: string; side: number; qty: number; entry: number; opened: string; last: number;
   kept?: boolean; cycle?: string; stop?: number; exit_day?: string;                       // Delta Calendar: left alone after its set was stopped
+  stock?: string; target?: number; signal_at?: string; stock_entry?: number; stock_last?: number;   // Advisory Trader: stop and target are prices of the stock
   ema50?: number; exit_level?: number; entry_note?: string; prev_close?: number;    // equity positions (ALPHA green)
 }
 export interface Cycle { cycle_id: string; start: string; expiry: string; direction: string; spot: number; ema: number; future_entry: number; sold_premium: number; stop: number; stop_hit: string; notes: string[] }
@@ -44,6 +45,8 @@ export interface BotState {
   // NIFTY intraday option selling
   side?: "" | "BULL" | "BEAR" | "LONG" | "SHORT"; stop?: number; target?: number; trades_today?: number;
   last_signal?: { time: string; close: number; signal: string; checks: Record<string, [string, boolean][]>; ema50?: number | null; level?: number | null; distance?: number | null };
+  // Advisory Trader: what was done with each of today's Advisory signals
+  signals?: Record<string, { at: string; symbol: string; side: "CALL" | "PUT"; status: string; note: string; pnl?: number }>;
   // Gann Buying: the GANN level of the open trade (its stop-loss) and NIFTY at entry
   level?: number; entry_spot?: number;
   // Blaze Butterfly (stop/target here are rupees of open P&L)
@@ -292,6 +295,30 @@ const PROFILES: Record<Exclude<BotId, "straddle-trend-live" | "weekly-earning-li
       "Start it from this page (Run this bot), with the 9:00 auto-start, or: python backend/strategies/gann_buying/paper_bot.py (from the project root).",
     ],
   },
+  "advisory-trader": {
+    name: "Advisory Trader", short: "Advisory Trader", style: "Intraday · option buying on Advisory signals", capital: 500000, folder: "advisory_trader",
+    mark: "AT", instruments: ["F&O stocks", "NIFTY"], market: "stock option", direction: "Directional", kind: "Buys the call or put each Advisory signal names", cadence: "Intraday, 9:30 am – 3:15 pm",
+    backtestNote: "no backtest: there is no intraday option price history to test on, so only paper-trading days are shown",
+    summary: "Buys 1 lot of the option in every new Advisory signal and sells it when the stock touches the signal's stop or target, or at 3:15 pm.",
+    description: "The Advisory page decides what to trade; this bot trades it on paper. After each 15-minute scan it buys one lot of the ATM call or put the new signal names, at the live ask. It then watches the stock every few seconds and sells the option at the live bid when the stock touches the signal's stop or target. Whatever is left is sold at 3:15 pm.",
+    builtFor: { title: "Clear trend days", points: ["Stocks break their opening range and keep going", "The stock moves fast enough to beat time decay", "Many signals point the same way as NIFTY"] },
+    struggles: { title: "Choppy days", points: ["Breakouts that turn straight back to the stop", "Slow moves where the option loses value anyway", "Wide bid-ask spreads in less traded stock options"] },
+    risks: [
+      "The Advisory rules are not backtested. On 17 and 21 December 2026 most of the signals that closed hit their stop.",
+      "Many signals can come together in the same direction, so losses can come together too. There is no daily loss limit.",
+      "The stop is on the stock's price, not in rupees: the option can lose more or less than planned.",
+      "It needs the Advisory auto-scan on and this bot running. Signals that come while it is stopped are not bought later.",
+    ],
+    steps: [
+      "Signals: the Advisory page's scan after every 15-minute candle, 9:30 am – 2:30 pm. Keep “Auto every 15 min” on there.",
+      "Buy: 1 lot of the option in each new signal, at the best ask, within 5 minutes of the scan. Each stock and side once a day.",
+      "Skipped: the stock already touched the signal's stop or target, there is no live price, or the cash left does not cover the lot.",
+      "Target: the stock touches the signal's target (2× the risk) → the option is sold at the best bid.",
+      "Stop-loss: the stock touches the signal's stop → the option is sold at the best bid. Both are checked every few seconds.",
+      "Square-off: everything still open is sold at 3:15 pm.",
+      "Start it from this page (Run this bot), with the 9:00 auto-start, or: python backend/strategies/advisory_trader/paper_bot.py (from the project root).",
+    ],
+  },
   "weekly-earning": {
     name: "Weekly Earning (NIFTY)", short: "Weekly Earning", style: "Weekly · 3 option-selling structures", capital: 500000, folder: "weekly_earning",
     mark: "WE", instruments: ["NIFTY"], market: "NIFTY", direction: "Neutral", kind: "Credit spread + broken-wing butterfly + double calendar", cadence: "Weekly, 3:15 pm",
@@ -537,7 +564,13 @@ export function tradeEvents(trades: Row[]): TradeEvent[] {
     const has = (pattern: RegExp) => roles.some(role => pattern.test(role));
     let title = "Position opened";
     let tone: TradeEvent["tone"] = "accent";
-    if (has(/^STOP/)) { title = "Stop-loss hit"; tone = "bad"; }
+    if (has(/^ADVISORY_|^SIGNAL_/)) {      // Advisory Trader: several stocks can trade in the same minute
+      const names = (pattern: RegExp) => rows.filter(row => pattern.test(row.role)).map(row => /^[A-Z&-]+/.exec(row.symbol)?.[0] || row.symbol).join(", ");
+      const [bought, targets, stops] = [names(/^ADVISORY_/), names(/^SIGNAL_TARGET$/), names(/^SIGNAL_STOP$/)];
+      title = [targets && `Target hit: ${targets}`, stops && `Stop-loss hit: ${stops}`, bought && `Advisory signal bought: ${bought}`].filter(Boolean).join(" · ");
+      tone = stops ? "bad" : targets ? "good" : "accent";
+    }
+    else if (has(/^STOP/)) { title = "Stop-loss hit"; tone = "bad"; }
     else if (has(/^SOLD_STOP_/)) { title = "Sold option stop-loss (+35%): 2 lots bought back"; tone = "bad"; }
     else if (has(/^SOLD_TARGET_/)) { title = "Sold option target (−45%): 2 lots bought back"; tone = "good"; }
     else if (has(/^ROLLOVER$/)) { title = "Monthly rollover: old position closed, new one opened"; tone = "accent"; }

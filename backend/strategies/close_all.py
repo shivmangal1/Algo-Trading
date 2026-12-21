@@ -61,6 +61,14 @@ def _future_rollover(kite):
     return bot
 
 
+def _advisory_trader(kite):
+    from strategies.advisory_trader.paper_bot import AdvisoryTraderBot
+
+    bot = AdvisoryTraderBot(kite)
+    _leg_by_leg(bot, lambda leg, quote: bot.close_leg(leg, quote, REASON))
+    return bot
+
+
 def _alpha(kite):
     from strategies.alpha.paper_bot import OUT_DIR, PaperBot
 
@@ -105,6 +113,7 @@ CLOSERS: dict[str, Callable[[Any], Any]] = {
     "delta-calendar": _whole("strategies.delta_calendar.paper_bot", "DeltaCalendarBot", "close_legs"),
     "straddle-trend": _whole("strategies.straddle_trend.paper_bot", "StraddleTrendBot", "close_position"),
     "weekly-earning": _whole("strategies.weekly_earning.paper_bot", "WeeklyEarningBot", "close_all"),
+    "advisory-trader": _advisory_trader,
 }
 
 
@@ -145,7 +154,8 @@ def _state_file(bot_id: str) -> Path:
     folders = {"trishul": "trishul_nifty", "future-rollover": "future_rollover", "alpha-green": "alpha_green",
                "nifty-intraday": "nifty_intraday", "gann-buying": "gann_buying",
                "blaze-butterfly": "blaze_butterfly", "om": "om", "delta-calendar": "delta_calendar",
-               "straddle-trend": "straddle_trend", "weekly-earning": "weekly_earning"}
+               "straddle-trend": "straddle_trend", "weekly-earning": "weekly_earning",
+               "advisory-trader": "advisory_trader"}
     return BACKEND_DIR.parent / "paper_trading" / folders[bot_id] / "state.json"
 
 

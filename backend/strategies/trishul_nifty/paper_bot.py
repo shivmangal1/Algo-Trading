@@ -234,7 +234,8 @@ class Kite:
         except requests.RequestException:
             return False
 
-    def nfo_instruments(self, cache_dir: Path) -> list[dict]:
+    def nfo_instruments(self, cache_dir: Path, name: str | None = "NIFTY") -> list[dict]:
+        """Today's futures and options of one name; name=None: every F&O stock and index."""
         cache = cache_dir / f"nfo_{now_ist():%Y-%m-%d}.csv"
         if not cache.exists():
             cache_dir.mkdir(parents=True, exist_ok=True)
@@ -245,7 +246,7 @@ class Kite:
                 if old != cache:
                     old.unlink(missing_ok=True)
         rows = csv.DictReader(io.StringIO(cache.read_text(encoding="utf-8")))
-        return [row for row in rows if row["name"] == "NIFTY"]
+        return [row for row in rows if name is None or row["name"] == name]
 
     def quotes(self, keys: list[str]) -> dict[str, dict]:
         result: dict[str, dict] = {}

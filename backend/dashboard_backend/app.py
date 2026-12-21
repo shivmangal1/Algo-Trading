@@ -3949,11 +3949,14 @@ PAPER_BOT_DIRS = {
     "weekly-earning": Path(PROJECT_ROOT) / "paper_trading" / "weekly_earning",
     # Weekly Earning LIVE: the same rules with REAL Zerodha orders (started by hand from its page).
     "weekly-earning-live": Path(PROJECT_ROOT) / "paper_trading" / "weekly_earning_live",
+    # Advisory Trader: buys the Advisory page's signals (F&O stock and NIFTY options), sells at their stop or target.
+    "advisory-trader": Path(PROJECT_ROOT) / "paper_trading" / "advisory_trader",
 }
 # Windows Task Scheduler entries that start each bot at 9:00 on weekdays.
 PAPER_BOT_TASKS = {"trishul": "Trishul Paper Bot", "future-rollover": "Future Rollover Paper Bot",
                    "alpha-green": "ALPHA Green Paper Bot", "straddle-trend": "Straddle Trend Paper Bot",
-                   "gann-buying": "Gann Buying Paper Bot", "weekly-earning": "Weekly Earning Paper Bot"}
+                   "gann-buying": "Gann Buying Paper Bot", "weekly-earning": "Weekly Earning Paper Bot",
+                   "advisory-trader": "Advisory Trader Paper Bot"}
 # The script each auto-started bot runs (from the project root), and its line in Task Scheduler.
 PAPER_BOT_SCRIPTS = {
     "trishul": ("backend/strategies/trishul_nifty/paper_bot.py", "Trishul (NIFTY) paper trading with virtual Rs 3 lakh."),
@@ -3962,6 +3965,7 @@ PAPER_BOT_SCRIPTS = {
     "straddle-trend": ("backend/strategies/straddle_trend/paper_bot.py", "Straddle Trend (NIFTY iron fly) paper trading with virtual Rs 5 lakh."),
     "gann-buying": ("backend/strategies/gann_buying/paper_bot.py", "Gann Buying (NIFTY option buying) paper trading with virtual Rs 1 lakh."),
     "weekly-earning": ("backend/strategies/weekly_earning/paper_bot.py", "Weekly Earning (NIFTY credit spread, broken wing, calendar) paper trading with virtual Rs 5 lakh."),
+    "advisory-trader": ("backend/strategies/advisory_trader/paper_bot.py", "Advisory Trader (options from the Advisory signals) paper trading with virtual Rs 5 lakh."),
 }
 _PAPER_BOT_SCHEDULE_CACHE: dict[str, tuple[float, dict]] = {}
 
@@ -4121,7 +4125,7 @@ PAPER_BOT_CONTROLS = {
         "trishul": "trishul_nifty", "future-rollover": "future_rollover", "alpha-green": "alpha",
         "nifty-intraday": "nifty_intraday", "blaze-butterfly": "blaze_butterfly", "om": "om",
         "gann-buying": "gann_buying", "delta-calendar": "delta_calendar", "straddle-trend": "straddle_trend",
-        "weekly-earning": "weekly_earning",
+        "weekly-earning": "weekly_earning", "advisory-trader": "advisory_trader",
     }.items()},
     "straddle-trend-live": _live_control("straddle_trend", 420),
     "weekly-earning-live": _live_control("weekly_earning", 600),
@@ -4370,6 +4374,11 @@ PAPER_BOT_RECORDS = {
         capital=500000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "weekly_trio" / "weekly_earning",
         periods_file="trades.csv", period_pnl="trade_pnl", period_name="trade",
         paper_dir=PAPER_BOT_DIRS["weekly-earning-live"],
+    ),
+    "advisory-trader": RecordSource(        # no backtest (no intraday option history): paper days only
+        capital=500000.0, backtest_dir=Path(PROJECT_ROOT) / "backtest_results" / "advisory_trader" / "none",
+        periods_file="trades.csv", period_pnl="realized_pnl", period_name="trade",
+        paper_dir=PAPER_BOT_DIRS["advisory-trader"],
     ),
 }
 
@@ -5189,7 +5198,7 @@ def _start_paper_bot_alerts():
              "nifty-intraday": "NIFTY Intraday", "blaze-butterfly": "Blaze Butterfly",
              "om": "OM", "gann-buying": "Gann Buying", "delta-calendar": "Delta Calendar", "straddle-trend": "Straddle Trend",
              "straddle-trend-live": "Straddle Trend LIVE (real orders)", "weekly-earning": "Weekly Earning",
-             "weekly-earning-live": "Weekly Earning LIVE (real orders)"}
+             "weekly-earning-live": "Weekly Earning LIVE (real orders)", "advisory-trader": "Advisory Trader"}
     return alerts.start(PAPER_BOT_DIRS, names, set(PAPER_BOT_TASKS))
 
 
