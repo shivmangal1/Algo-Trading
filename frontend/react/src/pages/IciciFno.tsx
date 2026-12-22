@@ -26,14 +26,19 @@ interface IciciFno {
   checkedAt?: string;
   positions?: Position[];
   orders?: IciciOrder[];
-  spot?: { ltp: number; previousClose: number; time: string };
+  spot?: { ltp: number; previousClose: number; time: string; stream?: string };
   days?: number;
   oi?: AnalyzerData["oi"];
 }
 
-type Position = IciciPosition & { expiryDate: string; previousClose: number | null; dayPnl: number | null };
+/** /api/icici/live: the latest Breeze WebSocket tick of each followed contract, by its `stream` key. */
+interface LiveTick { ltp: number; previousClose: number; time: string; receivedAt: string }
+interface IciciLive { connected: boolean; error?: string | null; ticks: Record<string, LiveTick> }
+
+type Position = IciciPosition & { expiryDate: string; previousClose: number | null; dayPnl: number | null; stream?: string | null };
 
 const REFRESH_MS = 60_000;      // ICICI allows 5000 calls a day; one refresh is about 6 calls
+const LIVE_MS = 1000;           // the WebSocket ticks are read from the dashboard, not from ICICI: no call limit
 const LOT = 65;                 // NIFTY lot size
 const READ_ONLY = "Read-only: orders are not switched on for ICICI Direct";
 const num = (value: number, digits = 2) => value.toLocaleString("en-IN", { maximumFractionDigits: digits, minimumFractionDigits: digits });
@@ -118,8 +123,40 @@ export function IciciFnoPage() {
     finally { setConnecting(false); }
   };
 
-  const positions = useMemo(() => book?.positions || [], [book]);
-  const spot = book?.spot?.ltp || 0;
+  // Live prices from ICICI's WebSocket, every second while connected.
+  const [live, setLive] = useState<IciciLive | null>(null);
+  const connected = Boolean(book?.connected);
+  useEffect(() => {
+    if (!connected) { setLive(null); return; }
+    let busy = false;
+    const poll = async () => {
+      if (busy) return;
+      busy = true;
+      try { setLive(await api<IciciLive>("/api/icici/live")); } catch { /* keep the last prices */ } finally { busy = false; }
+    };
+    poll();
+    const timer = window.setInterval(poll, LIVE_MS);
+    return () => window.clearInterval(timer);
+  }, [connected]);
+
+  // Each leg at its live price: P&L moves by the change from the price ICICI's positions call gave.
+  const positions = useMemo(() => (book?.positions || []).map(row => {
+    const tick = row.stream ? live?.ticks[row.stream] : undefined;
+    if (!tick?.ltp) return row;
+    const sign = sideOf(row.action);
+    const previousClose = row.previousClose || tick.previousClose || null;
+    return {
+      ...row,
+      ltp: tick.ltp,
+      pnl: row.ltp ? row.pnl + (tick.ltp - row.ltp) * row.quantity * sign : (tick.ltp - row.averagePrice) * row.quantity * sign,
+      previousClose,
+      dayPnl: previousClose ? (tick.ltp - previousClose) * row.quantity * sign : row.dayPnl,
+    };
+  }), [book, live]);
+  const spotTick = book?.spot?.stream ? live?.ticks[book.spot.stream] : undefined;
+  const spot = spotTick?.ltp || book?.spot?.ltp || 0;
+  const liveCount = (book?.positions || []).filter(row => row.stream && live?.ticks[row.stream]).length + (spotTick ? 1 : 0);
+  const lastTick = Object.values(live?.ticks || {}).reduce((latest, tick) => (tick.receivedAt > latest ? tick.receivedAt : latest), "");
 
   // Ticked legs (all by default): their totals and payoff. A leg that appears later starts ticked.
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
@@ -173,7 +210,7 @@ export function IciciFnoPage() {
   /** Open the full position analyzer on a group's ticked legs (all of them if none is ticked), with ICICI's prices. */
   const analyzeGroup = (rows: Position[]) => {
     const picked = rows.filter(row => selected.has(legKey(row)));
-    const previous = book?.spot?.previousClose || 0;
+    const previous = book?.spot?.previousClose || spotTick?.previousClose || 0;
     const { rows: analyzerRows, data } = analyzerInput(picked.length ? picked : rows, spot, {
       oi: book?.oi || [], oiExpiry: book?.positions?.[0]?.expiryDate,
       spotChange: previous ? { points: spot - previous, percent: (spot / previous - 1) * 100 } : null,
@@ -195,7 +232,12 @@ export function IciciFnoPage() {
           <p>Your open futures and options at ICICI Direct, their P&amp;L and payoff, and recent F&amp;O orders. Nothing here places orders.</p>
         </div>
         <div className="right" style={{ gap: 8 }}>
-          {book?.checkedAt ? <small className="muted">Updated {new Date(book.checkedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", second: "2-digit" })} IST · every minute</small> : null}
+          {live?.connected ? (
+            <small className="positive" title={`ICICI WebSocket: ${liveCount} price${liveCount === 1 ? "" : "s"} streaming`}>
+              ● Live{lastTick ? ` · tick ${new Date(lastTick).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", second: "2-digit" })}` : " · waiting for ticks"}
+            </small>
+          ) : live?.error ? <small className="negative" title={live.error}>Live prices off</small> : null}
+          {book?.checkedAt ? <small className="muted">Positions {new Date(book.checkedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", second: "2-digit" })} IST · every minute</small> : null}
           <button type="button" className="btn sm ghost" onClick={load} disabled={loading}>{loading ? <Spinner /> : <IconRefresh size={15} />}Refresh</button>
         </div>
       </div>

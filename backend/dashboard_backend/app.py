@@ -49,6 +49,7 @@ from option_chain import ZerodhaOptionChainClient
 from unified_option_chain import enrich_leg_with_calculated_greeks
 from broker.dhan import dhan_client as dhan
 from broker.icici import breeze_client as icici
+from broker.icici import live_feed as icici_live
 from broker.instrument_master import start_daily_master_scheduler
 from backtest import fetch_historical_candles, run_backtest
 from dashboard_backend.instrument_catalog import InstrumentCatalog, CATEGORY_LABELS
@@ -2497,7 +2498,36 @@ def icici_disconnect(broker_id: int):
     broker = _icici_broker_or_404(broker_id)
     credentials = {**broker.credentials, "sessionToken": "", "disconnected": True}
     _icici_save(broker, credentials)
+    global _icici_feed
+    with _icici_feed_lock:
+        if _icici_feed is not None:
+            _icici_feed.stop()
+            _icici_feed = None
     return jsonify({**_icici_details(broker, _icici_health(broker, force=True)), "message": "ICICI Direct disconnected."})
+
+
+_icici_feed: icici_live.LiveFeed | None = None
+_icici_feed_lock = threading.Lock()
+_icici_contracts = icici_live.ContractTokens(ROOT_DIR / "cache")
+
+
+def _icici_live_feed(session_token: str) -> icici_live.LiveFeed:
+    """The one Breeze WebSocket of the dashboard; a new day's login replaces it. It closes itself when unused."""
+    global _icici_feed
+    with _icici_feed_lock:
+        _icici_feed = icici_live.follow(_icici_feed, session_token, _icici_contracts)
+        return _icici_feed
+
+
+@app.get("/api/icici/live")
+@login_required
+def icici_live_prices():
+    """Latest ICICI WebSocket ticks of the spot and open legs that /api/icici/fno asked to follow. Asks ICICI nothing."""
+    with _icici_feed_lock:
+        feed = _icici_feed
+    if feed is None or not feed.running:
+        return jsonify({"connected": False, "error": None, "ticks": {}})
+    return jsonify(feed.snapshot())
 
 
 @app.get("/api/icici/fno")
@@ -2536,6 +2566,11 @@ def icici_fno():
         row["previousClose"] = quote["previousClose"] if quote else None
         # Held from before today (ICICI gives no open time): day P&L = move since yesterday's close.
         row["dayPnl"] = (row["ltp"] - quote["previousClose"]) * row["quantity"] * sign if quote and quote["previousClose"] and row["ltp"] else None
+    # Live prices: the Breeze WebSocket follows the spot and every open leg; /api/icici/live hands out the ticks.
+    feed = _icici_live_feed(credentials["sessionToken"])
+    spot["stream"] = feed.watch_spot(underlying)
+    for row in positions:
+        row["stream"] = feed.watch_contract(row["symbol"], row["expiryDate"], row["strike"], row["right"]) if row["expiryDate"] else None
     oi: list[dict[str, Any]] = []
     nearest = min((key[1] for key in chains if key[0] == underlying), default=None)
     if nearest:

@@ -6,6 +6,8 @@ kiteconnect==5.2.0
 python-dotenv==1.1.1
 requests==2.31.0
 websockets==15.0.1
+# ICICI Direct live prices (backend/broker/icici/live_feed.py): the Breeze WebSocket is Socket.IO
+python-socketio[client]==5.20.0
 # Trade Advisor model research (backend/strategies/trade_advisor/model.py); the Advisory page does not need them
 pandas==3.1.2
 numpy==2.5.5
