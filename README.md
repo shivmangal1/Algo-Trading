@@ -307,6 +307,13 @@ Run the unit tests from the project root with the virtual environment active. Th
 python -m unittest discover -s backend/tests -t backend
 ```
 
+On Windows you can also run them from `backend/` without activating the environment:
+
+```powershell
+cd "C:\Shiv\new 2026\Algo-Trading\backend"
+..\venv\Scripts\python.exe -m unittest discover -s tests -t .
+```
+
 Run a single file, for example the strategy tests:
 
 ```bash
@@ -397,13 +404,3 @@ This downloads the Kotak instrument-master CSV into `cache/broker_masters/` and 
 | Broker login, quotes, or orders fail                          | Check the credentials, whether the session has expired (Zerodha expires daily), the redirect URL, internet access, and IP whitelisting or `*_OUTBOUND_IP` settings. |
 | Strategy never enters a trade                                 | Check that the market is open, the time is before the entry cutoff, the strategy has not already traded today, and the Zerodha feed is connected.                   |
 | `ZoneInfoNotFoundError`                                       | Windows: `python -m pip install tzdata`. WSL/Linux: `sudo apt install tzdata`.                                                                                      |
-
-https://shiv.rookcapital.in/broker/callback |
-
-changed to
-
-http://127.0.0.1:5094/broker/callback
-
-cd "C:\Shiv\new 2026\Algo-Trading"
-.\venv\Scripts\Activate.ps1
-python run.py
