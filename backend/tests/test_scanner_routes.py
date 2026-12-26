@@ -26,7 +26,7 @@ class ScannerRouteTests(unittest.TestCase):
         # Load only the scanner routes and helpers: importing the app starts production background services.
         source = Path(__file__).resolve().parents[1] / "dashboard_backend" / "app.py"
         tree = ast.parse(source.read_text(encoding="utf-8"))
-        wanted = {"_scanner_segment", "_scanner_saved_result", "_scanner_worker", "scanner_status", "scanner_run", "scanner_stop"}
+        wanted = {"_scanner_segment", "_scanner_saved_result", "_scanner_worker", "_scanner_busy", "scanner_status", "scanner_run", "scanner_stop"}
         constants = {"SCANNER_SEGMENTS", "SCANNER_LOCK", "SCANNER_STATE"}
         body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
         body += [node for node in tree.body if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in constants for t in node.targets))
@@ -38,7 +38,7 @@ class ScannerRouteTests(unittest.TestCase):
             app=app, login_required=lambda fn: fn, request=request, jsonify=jsonify, Any=Any, json=json,
             threading=threading, datetime=datetime, KiteConnect=FakeKite, Broker=object,
             SCANNER_RESULT_PATHS={segment: Path(self.folder.name) / "cache" / f"{segment}_scanner.json"
-                                  for segment in ("fno", "cash", "alpha", "intraday")},
+                                  for segment in ("fno", "cash", "alpha", "intraday", "swing")},
             db=SimpleNamespace(session=SimpleNamespace(get=lambda model, broker_id: self.broker)),
         )
         exec(compile(ast.Module(body=body, type_ignores=[]), "routes", "exec"), self.namespace)
@@ -107,6 +107,16 @@ class ScannerRouteTests(unittest.TestCase):
         response = self.client.post("/api/scanner/run", json={"brokerId": 1, "segment": "cash"})
         self.assertEqual(response.status_code, 409)
         self.assertIn("F&O", response.get_json()["error"])
+
+    def test_swing_scan_may_overlap_only_the_intraday_scan(self):
+        state, busy = self.namespace["SCANNER_STATE"], self.namespace["_scanner_busy"]
+        state["swing"]["running"] = True
+        self.assertIsNone(busy("intraday"))
+        self.assertEqual(busy("swing"), "swing")
+        self.assertEqual(busy("alpha"), "swing")
+        state["swing"]["running"], state["intraday"]["running"] = False, True
+        self.assertIsNone(busy("swing"))
+        self.assertEqual(busy("cash"), "intraday")
 
     def test_needs_an_initialized_broker(self):
         self.broker.access_token = None

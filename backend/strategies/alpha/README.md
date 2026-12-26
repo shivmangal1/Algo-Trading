@@ -13,6 +13,7 @@ and the **50-day EMA** to time exits and re-entries.
 | `entry_study.py` | Compares buy conditions on the NIFTY 50 stocks → `results/entry_study_nifty50.md` |
 | `paper_bot.py` | **The "ALPHA green" paper-trading bot** (virtual money, live Zerodha prices, no real orders) |
 | `lab.py` | **Strategy lab** behind the dashboard's Backtest → Equity tab: any mix of entry conditions (ALPHA, EMAs, RSI, ADX, RS, 52-week high, volume) and exits, on one stock or a list |
+| `swing_advisory.py` | The dashboard's Advisory page, **Daily and Weekly tabs**. Daily: the ALPHA green buy rule on every F&O stock (calls) and the Cash scanner list (shares), and its untested mirror (F&O puts). Weekly: two lists, the ALPHA green buy rule on weekly candles (shares; "ALPHA green weekly" of `portfolio_compare.py`) and Cash scanner stocks whose weekly close is 0–8% above EMA 50 |
 | `portfolio_backtest.py` | The bot's exact rules on every F&O stock, ₹10 lakh / 10 slots → `results/portfolio_fno.md` |
 
 The ALPHA indicator itself is `backend/indicator/alpha.py`, a port of the TradingView Pine Script that

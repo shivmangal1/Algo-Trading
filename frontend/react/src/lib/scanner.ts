@@ -24,9 +24,9 @@ export function tradingViewSymbol(symbol: string): string {
   return `NSE:${symbol.toUpperCase().replace(/[&-]/g, "_")}`;
 }
 
-/** Open the stock in your TradingView layout: same indicators and drawings, this symbol. */
-export function tradingViewUrl(symbol: string, layout = TRADINGVIEW_LAYOUT): string {
-  return `https://in.tradingview.com/chart/${layout}/?symbol=${encodeURIComponent(tradingViewSymbol(symbol))}`;
+/** Open the stock in your TradingView layout: same indicators and drawings, this symbol. Without an interval the layout's own is used. */
+export function tradingViewUrl(symbol: string, interval?: "15" | "D" | "W"): string {
+  return `https://in.tradingview.com/chart/${TRADINGVIEW_LAYOUT}/?symbol=${encodeURIComponent(tradingViewSymbol(symbol))}${interval ? `&interval=${interval}` : ""}`;
 }
 
 /** One stock that passed every condition of the momentum scan (backend/indicator/fno_screener.py). */

@@ -3901,8 +3901,8 @@ def position_analyzer():
 # Two segments with the same conditions: "fno" (stocks with futures) and "cash" (every NSE stock).
 
 # alpha: the ALPHA green strategy (strategies/alpha/scanner.py); intraday: the Advisory page's 15-minute option-buying
-# scanner (strategies/trade_advisor/scanner.py)
-SCANNER_SEGMENTS = ("fno", "cash", "alpha", "intraday")
+# scanner (strategies/trade_advisor/scanner.py); swing: its Daily and Weekly tabs (strategies/alpha/swing_advisory.py)
+SCANNER_SEGMENTS = ("fno", "cash", "alpha", "intraday", "swing")
 SCANNER_RESULT_PATHS = {segment: ROOT_DIR / "cache" / f"{segment}_scanner.json" for segment in SCANNER_SEGMENTS}
 SCANNER_LOCK = threading.Lock()
 SCANNER_STATE: dict[str, dict[str, Any]] = {
@@ -3924,6 +3924,14 @@ def _scanner_saved_result(segment: str = "fno") -> dict[str, Any] | None:
         return None
 
 
+def _scanner_busy(segment: str) -> str | None:
+    """The running scan that `segment` has to wait for (call with SCANNER_LOCK held). Scans run one at a time because
+    they share Zerodha's historical-data rate limit. The swing scan makes no historical-data requests, so it may
+    overlap the Advisory's 15-minute scan and never delays its signals."""
+    return next((name for name, state in SCANNER_STATE.items()
+                 if state["running"] and {name, segment} != {"intraday", "swing"}), None)
+
+
 def _scanner_worker(api_key: str, access_token: str, segment: str = "fno") -> None:
     from indicator.fno_screener import run_scan
 
@@ -3942,6 +3950,10 @@ def _scanner_worker(api_key: str, access_token: str, segment: str = "fno") -> No
             from strategies.alpha.scanner import run_alpha_scan
 
             outcome = run_alpha_scan(kite, progress=progress, should_stop=should_stop)
+        elif segment == "swing":
+            from strategies.alpha.swing_advisory import run_swing_scan
+
+            outcome = run_swing_scan(kite, progress=progress, should_stop=should_stop)
         elif segment == "intraday":
             from dashboard_backend.alerts import notify
             from strategies.trade_advisor.scanner import run_intraday_scan
@@ -4482,15 +4494,38 @@ def scanner_run():
     if broker is None or not broker.access_token:
         return jsonify({"error": "Initialize a Zerodha broker first"}), 400
     with SCANNER_LOCK:
-        busy = next((name for name, state in SCANNER_STATE.items() if state["running"]), None)
-        if busy:  # both scans share Zerodha's historical-data rate limit: one at a time
-            label = {"fno": "F&O", "cash": "cash", "alpha": "Alpha", "intraday": "Advisory"}[busy]
+        busy = _scanner_busy(segment)
+        if busy:
+            label = {"fno": "F&O", "cash": "cash", "alpha": "Alpha", "intraday": "Advisory",
+                     "swing": "Advisory daily/weekly"}[busy]
             return jsonify({"error": f"The {label} scan is still running. Wait for it to finish or stop it."}), 409
         SCANNER_STATE[segment].update(running=True, stopping=False, done=0, total=0, phase="prices", error=None,
                                       startedAt=datetime.now().isoformat(timespec="seconds"))
     threading.Thread(target=_scanner_worker, args=(broker.api_key, broker.access_token, segment),
                      name=f"{segment}-scanner", daemon=True).start()
     return jsonify({"started": True}), 202
+
+
+@app.get("/api/advisory/chart")
+@login_required
+def advisory_chart():
+    """One stock's daily or weekly candles with the ALPHA lines, for the Advisory page's Daily and Weekly tabs."""
+    from strategies.alpha.swing_advisory import FRAMES, chart
+
+    symbol = str(request.args.get("symbol") or "").strip().upper()
+    timeframe = request.args.get("timeframe")
+    if not re.fullmatch(r"[A-Z0-9&-]{1,30}", symbol) or timeframe not in FRAMES:
+        return jsonify({"error": "Unknown stock or timeframe"}), 400
+    broker_id = request.args.get("brokerId", type=int)
+    broker = db.session.get(Broker, broker_id) if broker_id else None
+    if broker is None or not broker.access_token:
+        return jsonify({"error": "Connect Zerodha to see the chart"}), 400
+    kite = KiteConnect(api_key=broker.api_key)
+    kite.set_access_token(broker.access_token)
+    try:
+        return jsonify(chart(kite, symbol, timeframe))
+    except (Exception, SystemExit) as exc:      # SystemExit: no price history for this name
+        return jsonify({"error": f"Chart not available: {exc}"}), 502
 
 
 @app.get("/api/strategies/<key>/expiries")
@@ -5303,7 +5338,7 @@ def _advisory_start_scan() -> str | None:
             return "no Zerodha session"
         api_key, token = broker.api_key, broker.access_token
     with SCANNER_LOCK:
-        if any(state["running"] for state in SCANNER_STATE.values()):
+        if _scanner_busy("intraday"):
             return "another scan is running"
         SCANNER_STATE["intraday"].update(running=True, stopping=False, done=0, total=0, phase="prices", error=None,
                                          startedAt=datetime.now().isoformat(timespec="seconds"))

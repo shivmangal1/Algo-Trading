@@ -85,6 +85,7 @@ describe("time left", () => {
 describe("TradingView links", () => {
   it("opens the saved layout on the NSE symbol", () => {
     expect(tradingViewUrl("TATACHEM")).toBe("https://in.tradingview.com/chart/lhZg6SHb/?symbol=NSE%3ATATACHEM");
+    expect(tradingViewUrl("M&M", "W")).toBe("https://in.tradingview.com/chart/lhZg6SHb/?symbol=NSE%3AM_M&interval=W");
     expect(tradingViewSymbol("J&KBANK")).toBe("NSE:J_KBANK");
     expect(tradingViewSymbol("BAJAJ-AUTO")).toBe("NSE:BAJAJ_AUTO");
     expect(tradingViewSymbol("360ONE")).toBe("NSE:360ONE");

@@ -5,11 +5,12 @@ import { api, postJson } from "../lib/api";
 import { marketNumber } from "../lib/format";
 import { indianInteger, signedPercent, tradingViewUrl } from "../lib/scanner";
 import { useStore } from "../state/store";
+import { SwingAdvisory } from "./SwingAdvisory";
 
-type Side = "CALL" | "PUT";
-type Status = "ADVISED" | "WATCH" | "";
+export type Side = "CALL" | "PUT";
+export type Status = "ADVISED" | "WATCH" | "";
 interface SideResult { checks: [string, boolean][]; score: number; out_of: number; status: Status; advised: boolean; stop: number; target: number; risk_pct: number }
-interface Option { symbol: string; strike: number; expiry: string; lot: number; premium: number | null; cost: number | null }
+export interface Option { symbol: string; strike: number; expiry: string; lot: number; premium: number | null; cost: number | null }
 interface Match {
   symbol: string; name: string; index: boolean; candle: string; close: number; change_pct: number; relative_pct: number;
   rsi: number | null; adx: number | null; vol_ratio: number | null; side: Side; sides: Record<Side, SideResult>; option?: Option;
@@ -34,8 +35,14 @@ interface Result {
 interface AutoState { enabled: boolean; telegram: boolean; telegramToken: boolean }
 interface ScanStatus { running: boolean; stopping: boolean; done: number; total: number; phase: string | null; error: string | null; result: Result | null }
 
-type Show = "ADVISED" | "WATCH" | "ALL";
-type SideFilter = "BOTH" | Side;
+export type Show = "ADVISED" | "WATCH" | "ALL";
+export type SideFilter = "BOTH" | Side;
+export type Timeframe = "15m" | "daily" | "weekly";
+
+export function TimeframeTabs({ value, onChange }: { value: Timeframe; onChange: (value: Timeframe) => void }) {
+  return <Segmented<Timeframe> label="Timeframe" value={value} onChange={onChange}
+    options={[{ value: "15m", label: "15 min" }, { value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" }]} />;
+}
 
 const rupees = (value: number) => `${value > 0 ? "+" : value < 0 ? "−" : ""}₹${indianInteger(Math.abs(value))}`;
 const PNL_HELP = "Profit or loss for one lot of the option, before charges: bought at the ask when the signal was found, sold when the stock touched the stop or target. While open: at the bid of the last scan";
@@ -108,13 +115,13 @@ function SignalLog({ signals }: { signals: Signal[] }) {
   );
 }
 
-function scannedText(iso?: string) {
+export function scannedText(iso?: string) {
   if (!iso) return "";
   const stamp = new Date(iso);
   return Number.isNaN(stamp.getTime()) ? "" : stamp.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
-const tone = (value: number | null | undefined) => (value == null ? "muted" : value > 0 ? "positive" : value < 0 ? "negative" : "");
+export const tone = (value: number | null | undefined) => (value == null ? "muted" : value > 0 ? "positive" : value < 0 ? "negative" : "");
 
 const BUILDUP_HELP: Record<string, string> = {
   "Long buildup": "Price up, OI up: new longs. Strong uptrend, supports calls",
@@ -129,14 +136,14 @@ function BuildupCell({ match }: { match: Match }) {
   return <td className={strong} title={BUILDUP_HELP[match.buildup]}>{match.buildup} <small className="muted">OI {signedPercent(match.oi_change)}</small></td>;
 }
 
-function AdviceBadge({ side, status }: { side: Side; status: Status }) {
-  const label = side === "CALL" ? "Buy CALL" : "Buy PUT";
+export function AdviceBadge({ side, status, watchHelp = "The four ALPHA boxes pass; one or two other conditions do not yet", shares = false }: { side: Side; status: Status; watchHelp?: string; shares?: boolean }) {
+  const label = shares ? "Buy SHARES" : side === "CALL" ? "Buy CALL" : "Buy PUT";
   if (status === "ADVISED") return <span className={`badge ${side === "CALL" ? "buy" : "sell"}`}>{label}</span>;
-  if (status === "WATCH") return <span className="badge" title="The four ALPHA boxes pass; one or two other conditions do not yet">{label} · watch</span>;
+  if (status === "WATCH") return <span className="badge" title={watchHelp}>{label} · watch</span>;
   return <span className="muted">—</span>;
 }
 
-function Checks({ result }: { result: SideResult }) {
+export function Checks({ result }: { result: Pick<SideResult, "checks"> }) {
   return (
     <ul className="adv-checks">
       {result.checks.map(([text, ok]) => <li key={text}>{ok ? "✅" : "❌"} {text}</li>)}
@@ -148,6 +155,7 @@ export function AdvisoryPage() {
   const { brokerId, toast } = useStore();
   const [status, setStatus] = useState<ScanStatus | null>(null);
   const [error, setError] = useState("");
+  const [timeframe, setTimeframe] = useState<Timeframe>("15m");
   const [show, setShow] = useState<Show>("ADVISED");
   const [sideFilter, setSideFilter] = useState<SideFilter>("BOTH");
   const [query, setQuery] = useState("");
@@ -235,6 +243,11 @@ export function AdvisoryPage() {
     && (sideFilter === "BOTH" || m.side === sideFilter)).length;
   const percent = status?.total ? Math.round((status.done / status.total) * 100) : 0;
 
+  if (timeframe !== "15m") {
+    return <SwingAdvisory timeframe={timeframe} onTimeframe={setTimeframe} show={show} onShow={setShow}
+      sideFilter={sideFilter} onSideFilter={setSideFilter} query={query} onQuery={setQuery} />;
+  }
+
   return (
     <>
       <div className="page-head">
@@ -279,6 +292,7 @@ export function AdvisoryPage() {
               <IconSearch size={15} />
               <input className="input" type="search" placeholder="Search stock" aria-label="Search stock" value={query} onChange={event => setQuery(event.target.value)} />
             </div>
+            <TimeframeTabs value={timeframe} onChange={setTimeframe} />
             <Segmented<Show> label="Show" value={show} onChange={setShow}
               options={[{ value: "ADVISED", label: `Advised (${count("ADVISED")})` }, { value: "WATCH", label: `Watch (${count("WATCH")})` }, { value: "ALL", label: `All (${count("ALL")})` }]} />
             <Segmented<SideFilter> label="Side" value={sideFilter} onChange={setSideFilter}
@@ -358,8 +372,9 @@ export function AdvisoryPage() {
                         <td className="numeric muted sc-rank">{index + 1}</td>
                         <td>
                           <span className="sc-symbol-cell">
-                            <strong>{m.symbol}</strong>
-                            <a className="sc-chart" href={tradingViewUrl(m.symbol)} target="_blank" rel="noopener noreferrer" onClick={event => event.stopPropagation()}
+                            <a className="sc-symbol" href={tradingViewUrl(m.symbol, "15")} target="_blank" rel="noopener noreferrer" onClick={event => event.stopPropagation()}
+                              title={`Open ${m.symbol} on TradingView, 15-minute candles`}>{m.symbol}</a>
+                            <a className="sc-chart" href={tradingViewUrl(m.symbol, "15")} target="_blank" rel="noopener noreferrer" onClick={event => event.stopPropagation()}
                               title={`Open ${m.symbol} on TradingView`} aria-label={`Open ${m.symbol} chart on TradingView`}><IconCandles size={15} /></a>
                           </span>
                           <small className="muted adv-name">{m.name}</small>
